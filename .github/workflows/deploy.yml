@@ -41,9 +41,9 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          # Project Pages sites are served under /<repo>/ (also on PR builds so
-          # base-path regressions are caught before merge).
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          # Served at the root of the custom domain https://trace-debugger.forgecode.dev
+          # (see public/CNAME), so assets resolve from /.
+          VITE_BASE_PATH: /
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
