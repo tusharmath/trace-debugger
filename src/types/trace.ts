@@ -11,7 +11,7 @@ export type JsonValue =
 export type JsonObject = { [key: string]: JsonValue }
 
 /** A single raw JSONL record, retained verbatim. */
-export interface RawRecord {
+interface RawRecord {
   /** 1-based line number in the source file. */
   line: number
   /** Parsed JSON payload. */
@@ -57,7 +57,7 @@ export interface TraceEvent {
   line?: number
 }
 
-export type FileChangeKind = 'created' | 'modified' | 'deleted' | 'renamed'
+type FileChangeKind = 'created' | 'modified' | 'deleted' | 'renamed'
 
 export interface FileChange {
   kind: FileChangeKind

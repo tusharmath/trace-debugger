@@ -27,6 +27,9 @@ function previewValue(v: JsonValue): string {
   return `{${Object.keys(v).slice(0, 3).join(', ')}${Object.keys(v).length > 3 ? ', …' : ''}}`
 }
 
+/** Arrays and objects with more entries than this are not opened automatically. */
+const AUTO_EXPAND_LIMIT = 50
+
 function JsonNode({
   name,
   value,
@@ -38,8 +41,11 @@ function JsonNode({
   depth: number
   defaultOpen: boolean
 }) {
-  const [open, setOpen] = useState(defaultOpen)
   const isComplex = value !== null && typeof value === 'object'
+  // Large arrays and objects (a 500-message history, the models list) start
+  // closed: opening them all at once would render thousands of rows.
+  const size = isComplex ? (Array.isArray(value) ? value.length : Object.keys(value).length) : 0
+  const [open, setOpen] = useState(defaultOpen && size <= AUTO_EXPAND_LIMIT)
   const entries = useMemo<[string, JsonValue][]>(() => {
     if (!isComplex) return []
     return Array.isArray(value)

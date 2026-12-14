@@ -25,7 +25,7 @@ export interface SseEvent {
 }
 
 /** One line of an event: its text and the ending that closed it (may be empty at the end). */
-export interface SseLine {
+interface SseLine {
   text: string
   ending: string
 }
@@ -84,7 +84,7 @@ export function sseField(line: string): { field: string; value: string } | null 
 }
 
 /** Parse the fields of one event's text. */
-export function parseEventText(raw: string): Pick<SseEvent, 'event' | 'data' | 'id'> {
+function parseEventText(raw: string): Pick<SseEvent, 'event' | 'data' | 'id'> {
   let event = 'message'
   const data: string[] = []
   let id: string | undefined

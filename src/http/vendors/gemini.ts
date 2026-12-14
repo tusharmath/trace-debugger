@@ -65,7 +65,7 @@ function parseParts(parts: JsonValue | undefined): Parts {
 }
 
 /** The model is in the URL: `…/models/gemini-2.5-pro:streamGenerateContent`. */
-export function geminiModelFromUrl(path: string): string | undefined {
+function geminiModelFromUrl(path: string): string | undefined {
   return /\/models\/([^/:]+)/.exec(path)?.[1]
 }
 

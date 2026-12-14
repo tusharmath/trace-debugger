@@ -84,7 +84,7 @@ export interface Exchange extends ExchangeLine {
   sizes: { request: number; response: number | null }
 }
 
-export type WarningKind =
+type WarningKind =
   | 'malformed-line'
   | 'unknown-line'
   | 'invalid-exchange'

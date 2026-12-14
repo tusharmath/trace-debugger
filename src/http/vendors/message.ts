@@ -44,7 +44,7 @@ export interface ModelCall {
   sessionKey?: string
 }
 
-export interface MessageSeed {
+interface MessageSeed {
   role: MessageRole
   content?: JsonValue
   text?: string

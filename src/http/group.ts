@@ -16,7 +16,7 @@ export interface AnalysedExchange {
   call: ModelCall | null
 }
 
-export interface ConversationGroup {
+interface ConversationGroup {
   id: string
   /** `session` when grouped by a session id, `prefix` by message continuity. */
   basis: 'session' | 'prefix'

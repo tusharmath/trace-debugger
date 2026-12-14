@@ -25,7 +25,7 @@ import { VENDOR_SPECS, type Spec } from './spec'
 
 export { placeholder }
 
-export const REDACTED = '[redacted]'
+const REDACTED = '[redacted]'
 
 /* ---------- headers, URLs, errors ---------- */
 
@@ -54,7 +54,7 @@ const KEEP_HEADERS = new Set([
 ])
 
 /** Headers carrying a session id: pseudonymised, so grouping survives. */
-export const SESSION_HEADERS = new Set(['x-claude-code-session-id', 'x-opencode-session', 'session_id', 'session-id'])
+const SESSION_HEADERS = new Set(['x-claude-code-session-id', 'x-opencode-session', 'session_id', 'session-id'])
 
 function keepHeader(name: string): boolean {
   return KEEP_HEADERS.has(name) || name.includes('ratelimit')
@@ -64,7 +64,7 @@ function keepHeader(name: string): boolean {
 const IDENTIFIER = /^[\w.:/@+-]{1,128}$/
 
 /** Stable pseudonyms for session ids, per export. */
-export class Pseudonyms {
+class Pseudonyms {
   private readonly map = new Map<string, string>()
   get(value: string): string {
     let name = this.map.get(value)
@@ -77,7 +77,7 @@ export class Pseudonyms {
 }
 
 /** The session id inside Claude Code's `metadata.user_id` (JSON or the older `…_session_<uuid>`). */
-export function userIdSession(userId: string): string | undefined {
+function userIdSession(userId: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(userId)
     if (parsed && typeof parsed === 'object' && typeof (parsed as JsonObject).session_id === 'string') {
@@ -174,7 +174,7 @@ function redactString(value: string, spec: Spec, walk: Walk): string {
 }
 
 /** `value` redacted according to `spec`. Blob references are kept and their spec recorded. */
-export function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
+function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
   const hash = blobReference(value)
   if (hash !== null) {
     walk.blobs?.use(hash, spec)
@@ -290,7 +290,7 @@ function redactFrame(raw: string, spec: Spec, walk: Walk): string {
 }
 
 /** An SSE body and its event ranges, redacted. No input byte is copied through unredacted. */
-export function redactSse(
+function redactSse(
   body: string,
   events: [number, number, number][] | undefined,
   spec: Spec,

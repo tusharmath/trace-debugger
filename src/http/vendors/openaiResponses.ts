@@ -57,7 +57,7 @@ function tools(body: JsonObject): ToolDefinition[] {
   )
 }
 
-export function responsesUsage(u: JsonValue | undefined): ModelCall['usage'] {
+function responsesUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.input_tokens_details) ? u.input_tokens_details : {}
   return { input: num(u.input_tokens), output: num(u.output_tokens), total: num(u.total_tokens), cacheRead: num(details.cached_tokens) }
