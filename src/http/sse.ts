@@ -24,12 +24,63 @@ export interface SseEvent {
   id?: string
 }
 
-const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+/** One line of an event: its text and the ending that closed it (may be empty at the end). */
+export interface SseLine {
+  text: string
+  ending: string
+}
 
-/** Split on CRLF, LF or CR, as the SSE spec and the recorder do. */
-function lines(text: string): string[] {
-  return text.split(/\r\n|\n|\r/)
+/**
+ * Split text into lines the way `core-reqwest-tls`'s `sse_events` does:
+ * each CRLF, LF or CR ends a line on its own.
+ */
+export function sseLines(text: string): SseLine[] {
+  const out: SseLine[] = []
+  let start = 0
+  let i = 0
+  while (i < text.length) {
+    const c = text.charCodeAt(i)
+    if (c !== 10 && c !== 13) {
+      i++
+      continue
+    }
+    const crlf = c === 13 && text.charCodeAt(i + 1) === 10
+    const next = crlf ? i + 2 : i + 1
+    out.push({ text: text.slice(start, i), ending: text.slice(i, next) })
+    start = next
+    i = next
+  }
+  if (start < text.length) out.push({ text: text.slice(start), ending: '' })
+  return out
+}
+
+/**
+ * Split a stream into raw event texts: an empty line closes an event, and
+ * a last event without its blank line (a stream cut short) is kept. The
+ * same framing as the recorder's `sse_events`.
+ */
+export function sseFrames(text: string): string[] {
+  const frames: string[] = []
+  let current = ''
+  for (const line of sseLines(text)) {
+    current += line.text + line.ending
+    if (line.text === '' && line.ending !== '') {
+      frames.push(current)
+      current = ''
+    }
+  }
+  if (current !== '') frames.push(current)
+  return frames
+}
+
+/** A line's field name and value, per the SSE spec; `null` for a comment or empty line. */
+export function sseField(line: string): { field: string; value: string } | null {
+  if (line === '' || line.startsWith(':')) return null
+  const colon = line.indexOf(':')
+  if (colon === -1) return { field: line, value: '' }
+  let value = line.slice(colon + 1)
+  if (value.startsWith(' ')) value = value.slice(1)
+  return { field: line.slice(0, colon), value }
 }
 
 /** Parse the fields of one event's text. */
@@ -37,44 +88,41 @@ export function parseEventText(raw: string): Pick<SseEvent, 'event' | 'data' | '
   let event = 'message'
   const data: string[] = []
   let id: string | undefined
-  for (const line of lines(raw)) {
-    if (line === '' || line.startsWith(':')) continue
-    const colon = line.indexOf(':')
-    const field = colon === -1 ? line : line.slice(0, colon)
-    let value = colon === -1 ? '' : line.slice(colon + 1)
-    if (value.startsWith(' ')) value = value.slice(1)
-    if (field === 'event') event = value
-    else if (field === 'data') data.push(value)
-    else if (field === 'id') id = value
+  for (const { text } of sseLines(raw)) {
+    const f = sseField(text)
+    if (!f) continue
+    if (f.field === 'event') event = f.value
+    else if (f.field === 'data') data.push(f.value)
+    else if (f.field === 'id') id = f.value
   }
   return { event, data: data.join('\n'), id }
 }
 
-/**
- * Split `body` into events at blank lines, without byte offsets. Used when
- * the recorder kept no `events` (a compressed stream).
- */
-function splitBody(body: string): SseEvent[] {
-  const out: SseEvent[] = []
-  const parts = body.split(/(?:\r\n|\n|\r){2}/)
-  for (const part of parts) {
-    if (part.trim() === '') continue
-    out.push({ offsetMs: null, byteStart: 0, byteEnd: 0, raw: part, ...parseEventText(part) })
-  }
-  return out
+/** True for an event that carries nothing: blank lines or comments only. */
+function isEmpty(fields: Pick<SseEvent, 'event' | 'data' | 'id'>, raw: string): boolean {
+  if (fields.data !== '' || fields.id !== undefined || fields.event !== 'message') return false
+  return sseLines(raw).every(({ text }) => sseField(text) === null)
 }
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 
 /** The events of a recorded stream; `ranges` are the recorder's `events`. */
 export function sseEvents(body: string, ranges?: SseEventRange[]): SseEvent[] {
-  if (!ranges || ranges.length === 0) return splitBody(body)
-  const bytes = encoder.encode(body)
   const out: SseEvent[] = []
+  if (!ranges || ranges.length === 0) {
+    // No recorded ranges (a compressed stream): split the text ourselves.
+    for (const raw of sseFrames(body)) {
+      const fields = parseEventText(raw)
+      if (!isEmpty(fields, raw)) out.push({ offsetMs: null, byteStart: 0, byteEnd: 0, raw, ...fields })
+    }
+    return out
+  }
+  const bytes = encoder.encode(body)
   for (const [offsetMs, start, end] of ranges) {
     const raw = decoder.decode(bytes.subarray(start, Math.min(end, bytes.length)))
     const fields = parseEventText(raw)
-    // A bare blank line or comment-only block carries nothing to show.
-    if (fields.data === '' && fields.event === 'message' && fields.id === undefined) continue
-    out.push({ offsetMs, byteStart: start, byteEnd: end, raw, ...fields })
+    if (!isEmpty(fields, raw)) out.push({ offsetMs, byteStart: start, byteEnd: end, raw, ...fields })
   }
   return out
 }
