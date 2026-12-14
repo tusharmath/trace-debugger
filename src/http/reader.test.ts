@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BlobStore, MissingBlobError } from './blob'
 import { readTrace, TraceFormatError } from './reader'
-import { sseEvents } from './sse'
+import { sseEvents, sseFrames } from './sse'
 import { fixture, fixtureText } from './testing'
 
 const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"t","forge_version":"1.2.3","host":"local"}'
@@ -22,6 +22,30 @@ describe('readTrace', () => {
     expect(() => readTrace(HEADER.replace('"version":1', '"version":2'), 'x')).toThrow(/version 2/)
     expect(() => readTrace(HEADER.replace('forge-http-trace', 'other'), 'x')).toThrow(/format "other"/)
     expect(() => readTrace('\n\n', 'x')).toThrow(/empty/)
+    expect(() => readTrace('{"type":"head', 'x')).toThrow(/line 1 is not valid JSON/)
+  })
+
+  it('ignores a malformed body_meta and keeps a bad request blob from hiding the response', () => {
+    const line = JSON.stringify({
+      type: 'exchange', id: '1', started_at: 't', method: 'POST', url: 'https://a/b',
+      request: { headers: [], body: [{ $blob: 'sha256:nope' }], body_meta: 'junk' },
+      response: { status: 200, headers: [], body: { ok: true } },
+      duration_ms: 1, outcome: 'complete',
+    })
+    const t = readTrace(`${HEADER}\n${line}\n{"type":"footer","stopped_at":"t","exchanges":1}`, 'x')
+    expect(t.exchanges[0].request.body_meta).toBeUndefined()
+    expect(t.exchanges[0].response?.body).toEqual({ ok: true })
+    expect(t.warnings).toHaveLength(1)
+    expect(t.warnings[0].message).toMatch(/request/)
+  })
+
+  it('measures body sizes once, counting blobs at their expanded size', () => {
+    const t = fixture('blobs.jsonl')
+    const expanded = new TextEncoder().encode(JSON.stringify(t.exchanges[0].request.body)).length
+    // Sizes count the body as stored: the two escaped `$blob$` keys are one byte longer each.
+    expect(t.exchanges[0].sizes.request).toBe(expanded + 2)
+    expect(t.exchanges[0].sizes.response).toBeGreaterThan(0)
+    expect(fixture('outcomes.jsonl').exchanges[4].sizes.response).toBeNull()
   })
 
   it('tolerates a missing footer with a warning', () => {
@@ -81,11 +105,14 @@ describe('blob expansion', () => {
     expect((t.exchanges[1].request.body as { messages: unknown[] }).messages[1]).toBe(messages[1])
   })
 
-  it('leaves multi-key $blob objects alone and throws on unknown hashes', () => {
+  it('leaves multi-key $blob objects alone and throws on unknown hashes and cycles', () => {
     const store = new BlobStore()
     expect(store.expand({ $blob: 1, other: 2 })).toEqual({ $blob: 1, other: 2 })
     expect(store.expand({ $blob: 7 })).toEqual({ $blob: 7 })
     expect(() => store.expand([{ $blob: 'sha256:x' }])).toThrow(MissingBlobError)
+    store.define('sha256:a', [{ $blob: 'sha256:b' }])
+    store.define('sha256:b', [{ $blob: 'sha256:a' }])
+    expect(() => store.expand({ $blob: 'sha256:a' })).toThrow(/refers to itself/)
   })
 })
 
@@ -117,5 +144,17 @@ describe('sseEvents', () => {
       ['a', '1'],
       ['message', '2\n3'],
     ])
+  })
+
+  it('frames like the recorder: CRLF, CR and LF each end a line (M1)', () => {
+    // A single CRLF inside an event must not split it; LF then CRLF closes it.
+    const body = 'data: 1\r\ndata: 2\r\n\r\ndata: 3\n\r\ndata: 4\r\rdata: 5'
+    expect(sseEvents(body).map((e) => e.data)).toEqual(['1\n2', '3', '4', '5'])
+    expect(sseFrames(body)).toEqual(['data: 1\r\ndata: 2\r\n\r\n', 'data: 3\n\r\n', 'data: 4\r\r', 'data: 5'])
+  })
+
+  it('skips comment-only and empty events (M1)', () => {
+    expect(sseEvents(': keep-alive\n\n\n\ndata: x\n\n').map((e) => e.data)).toEqual(['x'])
+    expect(sseEvents(': ping\n\n', [[1, 0, 8]])).toEqual([])
   })
 })

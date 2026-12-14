@@ -7,9 +7,9 @@ import { ConversationTree } from '@/components/ConversationTree'
 import { MessageInspector } from '@/components/MessageInspector'
 import { buildConversation } from '@/lib/conversationTree'
 import { buildBranchLocalOrdinals } from '@/lib/displayId'
-import { bodySize, formatBytes, formatMs, header, ttfb } from '@/http/exchange'
+import { formatBytes, formatMs, header, ttfb } from '@/http/exchange'
 import type { Exchange, HeaderPair, RequestPart, ResponsePart } from '@/http/format'
-import { sseEvents } from '@/http/sse'
+import { sseEvents, type SseEvent } from '@/http/sse'
 import { VENDOR_LABELS, type ModelCall } from '@/http/vendors'
 import type { JsonValue, TraceMessage } from '@/types/trace'
 import { OutcomeBadge, StatusBadge } from './badges'
@@ -43,6 +43,25 @@ function Headers({ headers }: { headers: HeaderPair[] }) {
   )
 }
 
+/** One SSE event; its full text is only rendered once the row is opened. */
+function SseEventRow({ event }: { event: SseEvent }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="border-b border-border last:border-b-0" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="grid cursor-pointer grid-cols-[4rem_9rem_minmax(0,1fr)] gap-x-2 px-2 py-0.5 font-mono text-[11px] hover:bg-muted/40">
+        <span className="text-right tabular-nums text-muted-foreground">{formatMs(event.offsetMs)}</span>
+        <span className="truncate">{event.event}</span>
+        <span className="truncate text-muted-foreground">{event.data.slice(0, 200)}</span>
+      </summary>
+      {open && (
+        <div className="p-1">
+          <PlainText text={event.raw} />
+        </div>
+      )}
+    </details>
+  )
+}
+
 /** A body: JSON tree, SSE events, text, or `body_meta` when not stored. */
 function Body({ part, label }: { part: RequestPart | ResponsePart; label: string }) {
   const contentType = header(part.headers, 'content-type') ?? ''
@@ -71,16 +90,7 @@ function Body({ part, label }: { part: RequestPart | ResponsePart; label: string
           <span>data</span>
         </div>
         {events.map((e, i) => (
-          <details key={i} className="border-b border-border last:border-b-0">
-            <summary className="grid cursor-pointer grid-cols-[4rem_9rem_minmax(0,1fr)] gap-x-2 px-2 py-0.5 font-mono text-[11px] hover:bg-muted/40">
-              <span className="text-right tabular-nums text-muted-foreground">{formatMs(e.offsetMs)}</span>
-              <span className="truncate">{e.event}</span>
-              <span className="truncate text-muted-foreground">{e.data}</span>
-            </summary>
-            <div className="p-1">
-              <PlainText text={e.raw} />
-            </div>
-          </details>
+          <SseEventRow key={i} event={e} />
         ))}
       </div>
     )
@@ -187,7 +197,7 @@ export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: M
         </div>
       )}
 
-      <Tabs defaultValue={call ? 'messages' : 'raw'} key={exchange.index}>
+      <Tabs defaultValue={call ? 'messages' : 'raw'}>
         <TabsList className="h-7 w-full justify-start rounded-none border border-border bg-muted/40 p-0">
           {(call ? [['messages', 'Messages'], ['tools', `Tools ${call.tools.length || ''}`], ['overview', 'Overview'], ['raw', 'Raw']] : [['overview', 'Overview'], ['raw', 'Raw']]).map(([value, label]) => (
             <TabsTrigger
@@ -216,8 +226,8 @@ export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: M
             <Row name="headers" value={formatMs(exchange.headers_ms)} />
             <Row name="first byte" value={formatMs(ttfb(exchange))} />
             <Row name="total" value={formatMs(exchange.duration_ms)} />
-            <Row name="request size" value={formatBytes(bodySize(exchange.request))} />
-            <Row name="response size" value={formatBytes(bodySize(exchange.response))} />
+            <Row name="request size" value={formatBytes(exchange.sizes.request)} />
+            <Row name="response size" value={formatBytes(exchange.sizes.response)} />
             {call && (
               <>
                 <Row name="model" value={call.model ?? '—'} />

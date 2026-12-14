@@ -166,3 +166,30 @@ export function normaliseRole(role: string | undefined): MessageRole {
 export function reasoningEvent(text: string, raw: JsonValue): TraceEvent {
   return { kind: 'reasoning', label: 'reasoning', detail: text, raw }
 }
+
+/**
+ * A readable note for an error body: `{error: {type, message}}`,
+ * `{error: "text"}`, `{message}`, or any of those wrapped in an array
+ * (Gemini's streaming endpoint without `alt=sse`). `null` when the body is
+ * not an error.
+ */
+export function errorNote(body: JsonValue | undefined): string | null {
+  if (Array.isArray(body)) {
+    for (const item of body) {
+      const note = errorNote(item)
+      if (note) return note
+    }
+    return null
+  }
+  if (!isObject(body)) return null
+  const error = body.error
+  if (typeof error === 'string') return error
+  if (isObject(error)) {
+    const kind = str(error.type) ?? str(error.status) ?? str(error.code) ?? (typeof error.code === 'number' ? String(error.code) : undefined)
+    const message = str(error.message) ?? ''
+    return kind ? `${kind}: ${message}` : message || 'error'
+  }
+  if (body.type === 'error' && str(body.message)) return str(body.message)!
+  return null
+}
+

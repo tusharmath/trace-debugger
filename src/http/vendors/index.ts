@@ -16,6 +16,9 @@ import { responsesReply, responsesRequest } from './openaiResponses'
 
 export { VENDOR_LABELS, type ModelCall, type Vendor } from './message'
 
+/** Endpoints that take a model but are not a conversation. */
+const NOT_MODEL_CALLS = /\/(embeddings|moderations|messages\/count_tokens|images\/\w+|audio\/\w+)$|:(embedContent|batchEmbedContents|countTokens)$/i
+
 function byPath(host: string, path: string): Vendor | null {
   if (/:(stream)?generatecontent$/i.test(path)) return 'gemini'
   if (/\/chat\/completions$/.test(path)) return 'openai-chat'
@@ -44,6 +47,7 @@ function byShape(body: JsonObject): Vendor | null {
 export function detectVendor(exchange: Exchange): Vendor | null {
   if (exchange.method !== 'POST') return null
   const { host, path } = parseUrl(exchange.url)
+  if (NOT_MODEL_CALLS.test(path)) return null
   const body = exchange.request.body
   const fromPath = byPath(host, path)
   if (fromPath) return isJsonObject(body) || body === undefined ? fromPath : null

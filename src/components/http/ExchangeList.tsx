@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { OUTCOMES, type Outcome } from '@/http/format'
 import { filterExchanges, type ExchangeFilters } from '@/http/filter'
-import { bodySize, formatBytes, formatMs, parseUrl, ttfb } from '@/http/exchange'
+import { formatBytes, formatMs, parseUrl, ttfb } from '@/http/exchange'
 import type { Grouping } from '@/http/group'
 import { VENDOR_LABELS, type Vendor } from '@/http/vendors'
 import { OutcomeBadge, StatusBadge, VendorMark } from './badges'
@@ -28,15 +28,14 @@ interface ExchangeListProps {
 }
 
 export function ExchangeList({ grouping, filters, onFilters, selected, onSelect }: ExchangeListProps) {
-  const [hover, setHover] = useState<number | null>(null)
   const hosts = useMemo(
-    () => [...new Set(grouping.analysed.map((a) => parseUrl(a.exchange.url).host))].sort(),
+    () => [...new Set(grouping.ordered.map((a) => parseUrl(a.exchange.url).host))].sort(),
     [grouping],
   )
   const visible = useMemo(() => filterExchanges(grouping, filters), [grouping, filters])
   const outcomeCounts = useMemo(() => {
     const counts = new Map<Outcome, number>()
-    for (const a of grouping.analysed) counts.set(a.exchange.outcome, (counts.get(a.exchange.outcome) ?? 0) + 1)
+    for (const a of grouping.ordered) counts.set(a.exchange.outcome, (counts.get(a.exchange.outcome) ?? 0) + 1)
     return counts
   }, [grouping])
   const groupLabel = (index: number) => grouping.groupOf.get(index) ?? null
@@ -104,7 +103,7 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
             ))}
           </ToggleGroup>
           <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-            {visible.length}/{grouping.analysed.length}
+            {visible.length}/{grouping.ordered.length}
           </span>
         </div>
       </div>
@@ -122,7 +121,7 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
         {visible.length === 0 && <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>}
         {visible.map(({ exchange, call }) => {
           const { host, pathAndQuery } = parseUrl(exchange.url)
-          const size = (bodySize(exchange.request) ?? 0) + (bodySize(exchange.response) ?? 0)
+          const size = exchange.sizes.request + (exchange.sizes.response ?? 0)
           const group = groupLabel(exchange.index)
           return (
             <div
@@ -130,11 +129,9 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               role="option"
               aria-selected={selected === exchange.index}
               onClick={() => onSelect(exchange.index)}
-              onMouseEnter={() => setHover(exchange.index)}
-              onMouseLeave={() => setHover(null)}
               className={cn(
                 'grid cursor-pointer grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_2.25rem_4.25rem_3.75rem_3.75rem_4rem] items-center gap-x-1.5 border-b border-border px-1.5 py-1 text-xs',
-                selected === exchange.index ? 'bg-primary/10' : hover === exchange.index ? 'bg-muted/50' : '',
+                selected === exchange.index ? 'bg-primary/10' : 'hover:bg-muted/50',
               )}
             >
               <VendorMark vendor={call?.vendor ?? null} />
