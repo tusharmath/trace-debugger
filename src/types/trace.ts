@@ -1,4 +1,4 @@
-/** Normalized internal trace representation consumed by the UI. */
+/** The message model the conversation views render; vendor adapters build it. */
 
 export type JsonValue =
   | string
@@ -16,21 +16,6 @@ export interface RawRecord {
   line: number
   /** Parsed JSON payload. */
   data: JsonObject
-}
-
-/** A malformed line that failed to parse. */
-export interface ParseError {
-  line: number
-  message: string
-  /** Truncated snippet of the offending raw text. */
-  snippet: string
-}
-
-export interface ParseResult {
-  records: RawRecord[]
-  errors: ParseError[]
-  totalLines: number
-  fileName: string
 }
 
 export type MessageRole =
@@ -151,32 +136,4 @@ export interface Conversation {
   errorCount: number
   toolCallCount: number
   forkCount: number
-}
-
-/** Detected source format of the loaded trace file. */
-export type TraceFormat =
-  | 'anthropic-messages'
-  | 'openai-chat'
-  | 'request-log'
-  | 'event-log'
-  | 'forge-http-trace'
-  | 'unknown'
-
-export interface TraceFormatInfo {
-  format: TraceFormat
-  /** Human-readable label shown in the UI. */
-  label: string
-  /** Short explanation of what was detected. */
-  detail: string
-}
-
-export interface NormalizedTrace {
-  fileName: string
-  formatInfo: TraceFormatInfo
-  conversations: Conversation[]
-  errors: ParseError[]
-  totalLines: number
-  recordCount: number
-  /** Records that could not be associated with any conversation. */
-  orphanRecords: RawRecord[]
 }

@@ -18,7 +18,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import { MessageTreeNode } from '@/components/MessageTreeNode'
-import { flattenTree } from '@/trace/conversationTree'
+import { flattenTree } from '@/lib/conversationTree'
 import { buildBranchLocalOrdinals } from '@/lib/displayId'
 import type { Conversation, MessageRole, TreeNode } from '@/types/trace'
 
