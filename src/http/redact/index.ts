@@ -56,6 +56,20 @@ const KEEP_HEADERS = new Set([
   'x-stainless-retry-count',
 ])
 
+/** Headers the recorder replaces with `[removed]` (core-reqwest-tls `redact.rs` `HEADERS`); their names are kept. */
+const REMOVED_CREDENTIAL_HEADERS = new Set([
+  'authorization',
+  'chatgpt-account-id',
+  'proxy-authorization',
+  'x-api-key',
+  'api-key',
+  'x-goog-api-key',
+  'cookie',
+  'set-cookie',
+  'x-forwarded-authorization',
+  'x-serverless-authorization',
+])
+
 /** Headers carrying a session id: pseudonymised, so grouping survives. */
 const SESSION_HEADERS = new Set(['x-claude-code-session-id', 'x-opencode-session', 'session_id', 'session-id'])
 
@@ -99,7 +113,7 @@ export function redactContentType(value: string): string {
  */
 function redactHeader(name: string, value: string, walk: Walk): [string, string] {
   const lower = name.toLowerCase()
-  if (value === '[removed]') return [name, value]
+  if (value === '[removed]' && REMOVED_CREDENTIAL_HEADERS.has(lower)) return [name, value]
   if (SESSION_HEADERS.has(lower)) return [name, walk.sessions.get(value)]
   if (lower === 'content-type') return [name, redactContentType(value)]
   if (KEEP_HEADERS.has(lower)) return [name, value]
@@ -118,7 +132,7 @@ function redactHeaders(headers: JsonValue | undefined, walk: Walk): JsonValue {
 }
 
 /** Model-path segments whose next segment is an account, project or deployment id. */
-const ID_AFTER = new Set(['projects', 'locations', 'deployments', 'tenants', 'orgs', 'organizations', 'accounts'])
+const ID_AFTER = new Set(['projects', 'locations', 'endpoints', 'deployments', 'tenants', 'orgs', 'organizations', 'accounts'])
 
 /**
  * First path segments of non-model URLs worth keeping: common API words.
@@ -152,7 +166,8 @@ export function redactUrl(url: string, isModel: boolean): string {
   const path = segments
     .map((s, i) => {
       if (s === '' || i === 0) return s
-      if (isModel) return ID_AFTER.has(segments[i - 1].toLowerCase()) ? REDACTED : s
+      // An id keeps a `:method` suffix (`endpoints/<id>:streamGenerateContent`), so the vendor is still detected.
+      if (isModel) return ID_AFTER.has(segments[i - 1].toLowerCase()) ? s.replace(/^[^:]+/, REDACTED) : s
       return i === 1 && keepFirstSegment(s) ? s : REDACTED
     })
     .join('/')
@@ -422,11 +437,11 @@ function only(fields: Record<string, JsonValue | undefined>): JsonObject {
 }
 
 function redactBodyMeta(meta: JsonValue | undefined): JsonValue | undefined {
-  if (!isObject(meta)) return undefined
+  if (!isObject(meta) || typeof meta.size !== 'number' || !Number.isFinite(meta.size)) return undefined
   const type = typeof meta.content_type === 'string' ? meta.content_type : ''
   return only({
     content_type: type === '' ? '' : redactContentType(type),
-    size: num(meta.size) ?? 0,
+    size: meta.size,
     sha256: typeof meta.sha256 === 'string' && /^[0-9a-f]{64}$/.test(meta.sha256) ? meta.sha256 : '',
   })
 }
@@ -547,7 +562,7 @@ export function redactedFileName(fileName: string): string {
 export const KEPT_SUMMARY = [
   'The shape of every exchange: method, status, outcome, timings, sizes, and the JSON keys of each body.',
   'Model-call structure: roles, block and event types, models, tool names, tool-call ids, stop reasons and token usage.',
-  'Scheme, host and path of model endpoints, with project, location, deployment, tenant, organization and account ids replaced; for other calls only the host and a common first path segment (mcp, api, repos, …). Short query parameter names, not values.',
+  'Scheme, host and path of model endpoints, with project, location, endpoint, deployment, tenant, organization and account ids replaced; for other calls only the host and a common first path segment (mcp, api, repos, …). Short query parameter names, not values.',
   'Diagnostic headers: content-type (MIME type and charset only) and -encoding, content-length, accept, anthropic-version and -beta, rate-limit counts, retry-after, cache-control, date, server, vary, MCP method and protocol, request ids. Other header names become x-redacted-1, …',
   'Session ids, replaced by stable pseudonyms (session-1, …) so exchanges still group into conversations.',
   'Error classes (a short phrase before ": "), not their messages, hosts or addresses.',

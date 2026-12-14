@@ -32,7 +32,7 @@ function byPath(host: string, path: string): Vendor | null {
 const CHAT_ROLES = new Set(['user', 'assistant', 'system', 'developer', 'tool'])
 
 function byShape(body: JsonObject): Vendor | null {
-  if (Array.isArray(body.contents)) return 'gemini'
+  if (Array.isArray(body.contents) && body.contents.length > 0 && body.contents.every((c) => isJsonObject(c) && Array.isArray(c.parts))) return 'gemini'
   if ('input' in body && ('model' in body || 'instructions' in body)) return 'openai-responses'
   if (Array.isArray(body.messages) && body.messages.length > 0 && body.messages.every((m) => isJsonObject(m) && typeof m.role === 'string' && CHAT_ROLES.has(m.role))) {
     // Anthropic keeps the system prompt outside the messages and requires

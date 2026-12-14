@@ -1,3 +1,5 @@
+import { CALL_TYPES } from '../vendors/openaiResponses'
+
 /**
  * Where structure lives in each vendor's JSON, for redaction.
  *
@@ -92,7 +94,7 @@ const blockFields: Record<string, Spec> = {
 }
 
 /** Blocks that carry a tool name and call id; on any other block `id`/`name` are content. */
-export const ANTHROPIC_TOOL_BLOCKS = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use'])
+const ANTHROPIC_TOOL_BLOCKS = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use'])
 
 const anthropicBlock: Spec = {
   kind: 'by-type',
@@ -199,12 +201,11 @@ const OPENAI_CHAT = {
 /* ---------- OpenAI Responses ---------- */
 
 const responsesPart = obj({ type: 'keep', text: 'scalar', annotations: 'opaque', image_url: 'scalar', file_id: 'scalar', detail: 'enum', logprobs: 'opaque' })
-const responsesItem = obj({
+const responsesItemFields: Record<string, Spec> = {
   type: 'keep',
   role: 'keep',
   id: 'keep',
   call_id: 'keep',
-  name: 'keep',
   status: 'enum',
   content: items(responsesPart),
   arguments: 'scalar',
@@ -213,7 +214,14 @@ const responsesItem = obj({
   summary: items(obj({ type: 'keep', text: 'scalar' })),
   encrypted_content: 'scalar',
   action: 'opaque',
-})
+}
+
+/** `name` is a tool name only on call items; on a message item it is content. */
+const responsesItem: Spec = {
+  kind: 'by-type',
+  cases: Object.fromEntries([...CALL_TYPES].map((t) => [t, obj({ ...responsesItemFields, name: 'keep' })])),
+  otherwise: obj(responsesItemFields),
+}
 const responsesTool = obj({ type: 'keep', name: 'keep', description: 'scalar', parameters: 'opaque', format: 'opaque', strict: 'scalar' })
 const responsesFields: Record<string, Spec> = {
   ...PARAMS,
@@ -309,8 +317,8 @@ const GEMINI = {
     ),
     toolConfig: obj({ functionCallingConfig: obj({ mode: 'enum', allowedFunctionNames: items('keep') }) }),
     tool_config: obj({ function_calling_config: obj({ mode: 'enum', allowed_function_names: items('keep') }) }),
-    generationConfig: obj({ temperature: 'scalar', topP: 'scalar', topK: 'scalar', maxOutputTokens: 'scalar', candidateCount: 'scalar', thinkingConfig: obj({}, 'scalar'), responseMimeType: 'enum', responseSchema: 'opaque', responseJsonSchema: 'opaque' }),
-    generation_config: obj({ temperature: 'scalar', top_p: 'scalar', top_k: 'scalar', max_output_tokens: 'scalar', thinking_config: obj({}, 'scalar'), response_mime_type: 'enum', response_schema: 'opaque' }),
+    generationConfig: obj({ temperature: 'scalar', topP: 'scalar', topK: 'scalar', maxOutputTokens: 'scalar', candidateCount: 'scalar', thinkingConfig: obj({ includeThoughts: 'scalar', thinkingBudget: 'scalar', thinkingLevel: 'enum' }), responseMimeType: 'enum', responseSchema: 'opaque', responseJsonSchema: 'opaque' }),
+    generation_config: obj({ temperature: 'scalar', top_p: 'scalar', top_k: 'scalar', max_output_tokens: 'scalar', thinking_config: obj({ include_thoughts: 'scalar', thinking_budget: 'scalar', thinking_level: 'enum' }), response_mime_type: 'enum', response_schema: 'opaque' }),
     safetySettings: items(obj({ category: 'enum', threshold: 'enum' })),
     cachedContent: 'scalar',
   }),

@@ -286,3 +286,93 @@ describe('schema details', () => {
     expect(body.xxxxxxx).toEqual({ x: 0, 'x#2': 'xxxxxxx' })
   })
 })
+
+describe('follow-up minors', () => {
+  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const trace = (...exchanges: object[]) =>
+    readTrace(
+      [HEADER, ...exchanges.map((e, i) => JSON.stringify({ type: 'exchange', id: String(i + 1), started_at: `2026-12-14T06:00:0${i + 1}.000Z`, method: 'POST', duration_ms: 1, outcome: 'complete', ...e }))].join('\n') + '\n',
+      'x',
+    )
+  const json = [['content-type', 'application/json']]
+
+  it('a body with contents is Gemini only when every item has parts (1)', () => {
+    const t = trace(
+      { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: ['LEAK_DOC'] } } },
+      { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: [{ role: 'user', parts: [{ text: 'q' }] }] } } },
+      { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: [] } } },
+    )
+    expect(t.exchanges.map(detectVendor)).toEqual([null, 'gemini', null])
+  })
+
+  it('redacts unknown thinkingConfig keys and keeps the known ones (2)', () => {
+    const t = trace({
+      url: 'https://g.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent',
+      request: {
+        headers: json,
+        body: {
+          contents: [{ role: 'user', parts: [{ text: 'q' }] }],
+          generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 512, thinkingLevel: 'high', LEAKKEY: 'LEAKVAL' } },
+          generation_config: { thinking_config: { include_thoughts: false, thinking_budget: 64, thinking_level: 'low', leak_key: 7 } },
+        },
+      },
+    })
+    const text = redactTrace(t)
+    expect(text).not.toMatch(/LEAK|leak_key/)
+    const body = readTrace(text, 'x').exchanges[0].request.body as Record<string, Record<string, Record<string, unknown>>>
+    expect(body.generationConfig.thinkingConfig).toEqual({ includeThoughts: true, thinkingBudget: 512, thinkingLevel: 'high', xxxxxxx: 'xxxxxxx' })
+    expect(body.generation_config.thinking_config).toEqual({ include_thoughts: false, thinking_budget: 64, thinking_level: 'low', xxxxxxxx: 0 })
+  })
+
+  it('redacts a Vertex endpoint id but keeps the :method, so it is still Gemini (3)', () => {
+    const url = 'https://us-central1-aiplatform.googleapis.com/v1/projects/LEAKPROJ/locations/us-central1/endpoints/LEAKENDPOINT:streamGenerateContent?alt=sse'
+    const t = trace({ url, request: { headers: json, body: { contents: [{ role: 'user', parts: [{ text: 'q' }] }] } } })
+    const redacted = readTrace(redactTrace(t), 'x').exchanges[0]
+    expect(redacted.url).toBe('https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/endpoints/[redacted]:streamGenerateContent?alt=[redacted]')
+    expect(detectVendor(redacted)).toBe('gemini')
+    expect(redactUrl('https://h.dev/v1/projects/p1:batch/x', true)).toBe('https://h.dev/v1/projects/[redacted]:batch/x')
+  })
+
+  it('keeps name only on Responses call items (4)', () => {
+    const t = trace({
+      url: 'https://api.openai.com/v1/responses',
+      request: {
+        headers: json,
+        body: {
+          model: 'm',
+          input: [
+            { type: 'message', role: 'user', name: 'LEAKNAME', content: [{ type: 'input_text', text: 'q' }] },
+            { type: 'function_call', call_id: 'c1', name: 'shell', arguments: '{}' },
+            { type: 'mcp_call', id: 'm1', name: 'search' },
+          ],
+        },
+      },
+    })
+    const text = redactTrace(t)
+    expect(text).not.toContain('LEAKNAME')
+    const input = (readTrace(text, 'x').exchanges[0].request.body as { input: Record<string, unknown>[] }).input
+    expect(input[0]).not.toHaveProperty('name')
+    expect(input[1].name).toBe('shell')
+    expect(input[2].name).toBe('search')
+  })
+
+  it("keeps a '[removed]' header's name only for the recorder's credential headers (5)", () => {
+    const t = trace({
+      url: 'https://api.anthropic.com/v1/messages',
+      request: { headers: [...json, ['x-leakname-token', '[removed]'], ['authorization', '[removed]'], ['chatgpt-account-id', '[removed]']], body: { model: 'm', messages: [{ role: 'user', content: 'q' }] } },
+    })
+    const headers = readTrace(redactTrace(t), 'x').exchanges[0].request.headers
+    expect(headers).toEqual([['content-type', 'application/json'], ['x-redacted-1', '[redacted]'], ['authorization', '[removed]'], ['chatgpt-account-id', '[removed]']])
+  })
+
+  it('drops a body_meta without a numeric size (6)', () => {
+    const t = trace({
+      url: 'https://example.com/f',
+      request: { headers: [], body_meta: {} },
+      response: { status: 200, headers: [], body_meta: { content_type: 'image/png', size: 3, sha256: 'ab'.repeat(32) } },
+    })
+    const raw = JSON.parse(redactTrace(t).trim().split('\n')[1]) as { request: object; response: { body_meta: object } }
+    expect(raw.request).toEqual({ headers: [] })
+    expect(raw.response.body_meta).toEqual({ content_type: 'image/png', size: 3, sha256: 'ab'.repeat(32) })
+  })
+})

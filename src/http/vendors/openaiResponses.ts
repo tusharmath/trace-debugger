@@ -48,7 +48,8 @@ function call(item: JsonObject): ToolCall {
   }
 }
 
-const CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'local_shell_call', 'web_search_call'])
+/** Output items that are tool calls; only these carry a meaningful `name`. */
+export const CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'local_shell_call', 'web_search_call', 'mcp_call'])
 const OUTPUT_TYPES = new Set(['function_call_output', 'custom_tool_call_output', 'local_shell_call_output'])
 
 function tools(body: JsonObject): ToolDefinition[] {
