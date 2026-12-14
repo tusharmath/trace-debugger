@@ -16,7 +16,7 @@ export const EMPTY_FILTERS: ExchangeFilters = { query: '', host: '', vendors: []
 /** Exchanges that pass the filters, in file order. */
 export function filterExchanges(grouping: Grouping, filters: ExchangeFilters): AnalysedExchange[] {
   const q = filters.query.toLowerCase()
-  return grouping.analysed.filter(({ exchange, call }) => {
+  return grouping.ordered.filter(({ exchange, call }) => {
     const { host } = parseUrl(exchange.url)
     if (filters.host && host !== filters.host) return false
     if (filters.vendors.length > 0 && !filters.vendors.includes(call?.vendor ?? 'other')) return false
