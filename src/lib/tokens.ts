@@ -15,11 +15,6 @@ import type { TraceMessage } from '@/types/trace'
  */
 const CHARS_PER_TOKEN = 4
 
-export function estimateTokens(text: string): number {
-  if (!text) return 0
-  return Math.max(1, Math.ceil(text.length / CHARS_PER_TOKEN))
-}
-
 /** Cached per message — traces can hold thousands of rows. */
 const cache = new WeakMap<TraceMessage, number>()
 
@@ -43,7 +38,7 @@ export function estimateMessageTokens(m: TraceMessage): number {
   return value
 }
 
-export interface MessageTokens {
+interface MessageTokens {
   count: number
   /** True when the number came from the trace instead of our heuristic. */
   exact: boolean

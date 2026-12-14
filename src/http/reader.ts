@@ -6,19 +6,22 @@
  */
 
 import type { JsonObject, JsonValue } from '@/types/trace'
-import { BlobStore, MissingBlobError } from './blob'
+import { BlobStore, blobReference, MissingBlobError } from './blob'
 import {
   OUTCOMES,
   TRACE_FORMAT,
   TRACE_VERSION,
+  type BodyMeta,
   type Exchange,
   type ExchangeLine,
   type FooterLine,
   type HeaderLine,
+  type RequestPart,
   type SourceLine,
   type TraceFile,
   type TraceWarning,
 } from './format'
+import { utf8Length } from './utf8'
 
 /** The file is not a readable version-1 trace. */
 export class TraceFormatError extends Error {}
@@ -75,7 +78,17 @@ function headerPairs(value: JsonValue | undefined): [string, string][] {
   )
 }
 
-/** A structurally valid exchange, or a reason it is not. */
+function bodyMeta(value: JsonValue | undefined): BodyMeta | undefined {
+  if (!isObject(value)) return undefined
+  if (typeof value.size !== 'number') return undefined
+  return {
+    content_type: typeof value.content_type === 'string' ? value.content_type : '',
+    size: value.size,
+    sha256: typeof value.sha256 === 'string' ? value.sha256 : '',
+  }
+}
+
+/** A structurally valid exchange, or a reason it is not. Bodies are not yet expanded. */
 function validateExchange(value: JsonObject): ExchangeLine | string {
   if (typeof value.method !== 'string') return 'missing method'
   if (typeof value.url !== 'string') return 'missing url'
@@ -85,15 +98,11 @@ function validateExchange(value: JsonObject): ExchangeLine | string {
   const request = value.request
   const line: ExchangeLine = {
     type: 'exchange',
-    id: typeof value.id === 'string' ? value.id : '',
+    id: typeof value.id === 'string' || typeof value.id === 'number' ? String(value.id) : '',
     started_at: typeof value.started_at === 'string' ? value.started_at : '',
     method: value.method,
     url: value.url,
-    request: {
-      headers: headerPairs(request.headers),
-      body: request.body,
-      body_meta: isObject(request.body_meta) ? (request.body_meta as never) : undefined,
-    },
+    request: { headers: headerPairs(request.headers), body: request.body, body_meta: bodyMeta(request.body_meta) },
     duration_ms: typeof value.duration_ms === 'number' ? value.duration_ms : 0,
     outcome,
   }
@@ -103,7 +112,7 @@ function validateExchange(value: JsonObject): ExchangeLine | string {
       status: typeof response.status === 'number' ? response.status : 0,
       headers: headerPairs(response.headers),
       body: response.body,
-      body_meta: isObject(response.body_meta) ? (response.body_meta as never) : undefined,
+      body_meta: bodyMeta(response.body_meta),
       events: Array.isArray(response.events)
         ? response.events.flatMap((e) =>
             Array.isArray(e) && e.length === 3 && e.every((n) => typeof n === 'number')
@@ -119,16 +128,76 @@ function validateExchange(value: JsonObject): ExchangeLine | string {
   return line
 }
 
+/**
+ * The size of a body: `body_meta.size`, the UTF-8 length of a text body,
+ * or the compact-JSON length of a JSON body with blobs counted at their
+ * expanded size. Each blob's size is measured once per trace. A JSON body
+ * was re-serialised by the recorder, so its size is close, not exact.
+ */
+class Sizer {
+  private readonly blobSizes = new Map<string, number>()
+  private readonly blobs: BlobStore
+  constructor(blobs: BlobStore) {
+    this.blobs = blobs
+  }
+
+  part(part: RequestPart | undefined): number {
+    if (!part) return 0
+    if (part.body_meta) return part.body_meta.size
+    if (part.body === undefined) return 0
+    if (typeof part.body === 'string') return utf8Length(part.body)
+    return this.json(part.body)
+  }
+
+  private json(value: JsonValue): number {
+    const hash = blobReference(value)
+    if (hash !== null) {
+      let n = this.blobSizes.get(hash)
+      if (n === undefined) {
+        const raw = this.blobs.rawValue(hash)
+        // Set first, so a (malformed) cycle cannot recurse forever.
+        this.blobSizes.set(hash, 0)
+        n = raw === undefined ? 0 : this.json(raw)
+        this.blobSizes.set(hash, n)
+      }
+      return n
+    }
+    if (typeof value === 'string') return utf8Length(JSON.stringify(value))
+    if (value === null || typeof value !== 'object') return String(value).length
+    if (Array.isArray(value)) {
+      let n = 2 + Math.max(0, value.length - 1)
+      for (const item of value) n += this.json(item)
+      return n
+    }
+    const keys = Object.keys(value)
+    let n = 2 + Math.max(0, keys.length - 1)
+    for (const k of keys) n += utf8Length(JSON.stringify(k)) + 1 + this.json(value[k])
+    return n
+  }
+}
+
 /** Parse a whole trace file. Throws [`TraceFormatError`] when the header is wrong. */
 export function readTrace(text: string, fileName: string): TraceFile {
   const lines = text.split('\n')
   const warnings: TraceWarning[] = []
   const blobs = new BlobStore()
+  const sizer = new Sizer(blobs)
   const exchanges: Exchange[] = []
   const source: SourceLine[] = []
   let header: HeaderLine | null = null
   let footer: FooterLine | null = null
   let totalLines = 0
+
+  const expand = (body: JsonValue | undefined, lineNo: number, what: string): JsonValue | undefined => {
+    if (body === undefined) return undefined
+    try {
+      return blobs.expand(body)
+    } catch (e) {
+      if (!(e instanceof MissingBlobError)) throw e
+      warnings.push({ kind: 'missing-blob', line: lineNo, message: `Exchange on line ${lineNo}, ${what}: ${e.message}.` })
+      return body
+    }
+  }
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i].replace(/\r$/, '')
@@ -139,6 +208,9 @@ export function readTrace(text: string, fileName: string): TraceFile {
     try {
       value = JSON.parse(raw)
     } catch (e) {
+      if (header === null) {
+        throw new TraceFormatError(`Not a Forge HTTP trace: line ${lineNo} is not valid JSON (${snippet(raw)}).`)
+      }
       // A crashed writer can leave a half-written last line.
       warnings.push({
         kind: 'malformed-line',
@@ -177,17 +249,10 @@ export function readTrace(text: string, fileName: string): TraceFile {
           continue
         }
         source.push({ line: lineNo, value })
-        try {
-          const request = { ...checked.request }
-          if (request.body !== undefined) request.body = blobs.expand(request.body)
-          const response = checked.response && { ...checked.response }
-          if (response?.body !== undefined) response.body = blobs.expand(response.body)
-          exchanges.push({ ...checked, request, response, line: lineNo, index: exchanges.length })
-        } catch (e) {
-          if (!(e instanceof MissingBlobError)) throw e
-          warnings.push({ kind: 'missing-blob', line: lineNo, message: `Exchange on line ${lineNo}: ${e.message}.` })
-          exchanges.push({ ...checked, line: lineNo, index: exchanges.length })
-        }
+        const sizes = { request: sizer.part(checked.request), response: checked.response ? sizer.part(checked.response) : null }
+        const request = { ...checked.request, body: expand(checked.request.body, lineNo, 'request') }
+        const response = checked.response && { ...checked.response, body: expand(checked.response.body, lineNo, 'response') }
+        exchanges.push({ ...checked, request, response, line: lineNo, index: exchanges.length, sizes })
         break
       }
       case 'footer': {

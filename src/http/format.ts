@@ -78,11 +78,13 @@ export interface ExchangeLine {
 export interface Exchange extends ExchangeLine {
   /** 1-based line in the file. */
   line: number
-  /** 0-based position among the file's exchanges. */
+  /** 0-based position among the file's exchanges (file order: completion order). */
   index: number
+  /** Body sizes in bytes, measured once when reading; `null` when there is no response. */
+  sizes: { request: number; response: number | null }
 }
 
-export type WarningKind =
+type WarningKind =
   | 'malformed-line'
   | 'unknown-line'
   | 'invalid-exchange'

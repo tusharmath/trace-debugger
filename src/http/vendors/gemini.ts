@@ -10,6 +10,7 @@ import { eventJson, type SseEvent } from '../sse'
 import {
   arr,
   chain,
+  errorNote,
   isObject,
   makeMessage,
   num,
@@ -27,31 +28,44 @@ interface Parts {
   responses: { name: string; id?: string; value: JsonValue }[]
 }
 
+/**
+ * Parts to text, tool calls and reasoning. Streamed parts arrive in small
+ * pieces, so consecutive thought texts are joined into one reasoning event.
+ * Both camelCase and snake_case part names are accepted.
+ */
 function parseParts(parts: JsonValue | undefined): Parts {
   const out: Parts = { text: '', toolCalls: [], events: [], responses: [] }
   const texts: string[] = []
+  let thought: { text: string; raw: JsonValue[] } | null = null
+  const flushThought = () => {
+    if (thought) out.events.push(reasoningEvent(thought.text, thought.raw))
+    thought = null
+  }
   for (const part of arr(parts)) {
     if (!isObject(part)) continue
-    if (typeof part.text === 'string') {
-      if (part.thought === true) out.events.push(reasoningEvent(part.text, part))
-      else texts.push(part.text)
+    if (typeof part.text === 'string' && part.thought === true) {
+      thought ??= { text: '', raw: [] }
+      thought.text += part.text
+      thought.raw.push(part)
+      continue
     }
-    if (isObject(part.functionCall)) {
-      const fc = part.functionCall
-      out.toolCalls.push({ id: str(fc.id), name: str(fc.name) ?? '?', args: fc.args, raw: part })
-    }
-    if (isObject(part.functionResponse)) {
-      const fr = part.functionResponse
+    flushThought()
+    if (typeof part.text === 'string') texts.push(part.text)
+    const fc = part.functionCall ?? part.function_call
+    if (isObject(fc)) out.toolCalls.push({ id: str(fc.id), name: str(fc.name) ?? '?', args: fc.args, raw: part })
+    const fr = part.functionResponse ?? part.function_response
+    if (isObject(fr)) {
       out.responses.push({ name: str(fr.name) ?? '?', id: str(fr.id), value: fr.response ?? null })
       out.events.push({ kind: 'tool_result', label: str(fr.name) ?? 'functionResponse', raw: part })
     }
   }
+  flushThought()
   out.text = texts.join('')
   return out
 }
 
 /** The model is in the URL: `…/models/gemini-2.5-pro:streamGenerateContent`. */
-export function geminiModelFromUrl(path: string): string | undefined {
+function geminiModelFromUrl(path: string): string | undefined {
   return /\/models\/([^/:]+)/.exec(path)?.[1]
 }
 
@@ -67,7 +81,12 @@ function tools(body: JsonObject): ToolDefinition[] {
 
 function usage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
-  return { input: num(u.promptTokenCount), output: num(u.candidatesTokenCount), total: num(u.totalTokenCount), cacheRead: num(u.cachedContentTokenCount) }
+  return {
+    input: num(u.promptTokenCount ?? u.prompt_token_count),
+    output: num(u.candidatesTokenCount ?? u.candidates_token_count),
+    total: num(u.totalTokenCount ?? u.total_token_count),
+    cacheRead: num(u.cachedContentTokenCount ?? u.cached_content_token_count),
+  }
 }
 
 export function geminiRequest(body: JsonObject, ctx: MessageContext, path: string) {
@@ -113,12 +132,14 @@ function replyFromChunks(chunks: JsonObject[], ctx: MessageContext): Partial<Mod
   let model: string | undefined
   const errors: string[] = []
   for (const chunk of chunks) {
-    if (isObject(chunk.error)) errors.push(str(chunk.error.message) ?? 'error')
-    model = str(chunk.modelVersion) ?? model
-    if (chunk.usageMetadata !== undefined) u = chunk.usageMetadata
+    const error = errorNote(chunk)
+    if (error) errors.push(error)
+    model = str(chunk.modelVersion) ?? str(chunk.model_version) ?? model
+    const usageMetadata = chunk.usageMetadata ?? chunk.usage_metadata
+    if (usageMetadata !== undefined) u = usageMetadata
     const candidate = arr(chunk.candidates).find(isObject)
     if (!candidate) continue
-    stopReason = str(candidate.finishReason) ?? stopReason
+    stopReason = str(candidate.finishReason) ?? str(candidate.finish_reason) ?? stopReason
     if (isObject(candidate.content)) parts.push(...arr(candidate.content.parts))
   }
   const parsed = parseParts(parts)
@@ -140,9 +161,9 @@ function replyFromChunks(chunks: JsonObject[], ctx: MessageContext): Partial<Mod
 
 export function geminiReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
   if (events) return replyFromChunks(events.map(eventJson).filter(isObject) as JsonObject[], ctx)
+  const note = errorNote(body)
   // Without `alt=sse` the stream is one JSON array of responses.
-  if (Array.isArray(body)) return replyFromChunks(body.filter(isObject), ctx)
-  if (isObject(body) && Array.isArray(body.candidates)) return replyFromChunks([body], ctx)
-  if (isObject(body) && isObject(body.error)) return { replyNote: str(body.error.message) ?? 'error' }
-  return {}
+  const chunks = Array.isArray(body) ? body.filter(isObject) : isObject(body) && Array.isArray(body.candidates) ? [body] : []
+  if (chunks.some((c) => Array.isArray(c.candidates))) return replyFromChunks(chunks, ctx)
+  return note ? { replyNote: note } : {}
 }

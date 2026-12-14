@@ -7,6 +7,7 @@
 import type { JsonObject } from '@/types/trace'
 import type { Exchange } from '../format'
 import { header, isJsonObject, parseUrl } from '../exchange'
+import { userIdSession } from '../session'
 import { sseEvents } from '../sse'
 import { anthropicReply, anthropicRequest } from './anthropic'
 import { geminiReply, geminiRequest } from './gemini'
@@ -16,6 +17,9 @@ import { responsesReply, responsesRequest } from './openaiResponses'
 
 export { VENDOR_LABELS, type ModelCall, type Vendor } from './message'
 
+/** Endpoints that take a model but are not a conversation. */
+const NOT_MODEL_CALLS = /\/(embeddings|moderations|messages\/count_tokens|images\/\w+|audio\/\w+)$|:(embedContent|batchEmbedContents|countTokens)$/i
+
 function byPath(host: string, path: string): Vendor | null {
   if (/:(stream)?generatecontent$/i.test(path)) return 'gemini'
   if (/\/chat\/completions$/.test(path)) return 'openai-chat'
@@ -24,10 +28,13 @@ function byPath(host: string, path: string): Vendor | null {
   return null
 }
 
+/** Roles a chat-style `messages` array holds; anything else is not a model request. */
+const CHAT_ROLES = new Set(['user', 'assistant', 'system', 'developer', 'tool'])
+
 function byShape(body: JsonObject): Vendor | null {
-  if (Array.isArray(body.contents)) return 'gemini'
+  if (Array.isArray(body.contents) && body.contents.length > 0 && body.contents.every((c) => isJsonObject(c) && Array.isArray(c.parts))) return 'gemini'
   if ('input' in body && ('model' in body || 'instructions' in body)) return 'openai-responses'
-  if (Array.isArray(body.messages)) {
+  if (Array.isArray(body.messages) && body.messages.length > 0 && body.messages.every((m) => isJsonObject(m) && typeof m.role === 'string' && CHAT_ROLES.has(m.role))) {
     // Anthropic keeps the system prompt outside the messages and requires
     // max_tokens; it also has typed content blocks such as tool_use.
     if ('system' in body || 'anthropic_version' in body) return 'anthropic'
@@ -44,6 +51,7 @@ function byShape(body: JsonObject): Vendor | null {
 export function detectVendor(exchange: Exchange): Vendor | null {
   if (exchange.method !== 'POST') return null
   const { host, path } = parseUrl(exchange.url)
+  if (NOT_MODEL_CALLS.test(path)) return null
   const body = exchange.request.body
   const fromPath = byPath(host, path)
   if (fromPath) return isJsonObject(body) || body === undefined ? fromPath : null
@@ -62,8 +70,8 @@ function sessionKey(exchange: Exchange): string | undefined {
     if (typeof body.prompt_cache_key === 'string') return `prompt_cache_key:${body.prompt_cache_key}`
     const meta = body.metadata
     if (isJsonObject(meta) && typeof meta.user_id === 'string') {
-      // Claude Code puts the session at the end of metadata.user_id.
-      const session = /session_([0-9a-f-]{8,})/i.exec(meta.user_id)?.[1]
+      // Claude Code carries its session in metadata.user_id.
+      const session = userIdSession(meta.user_id)
       if (session) return `x-claude-code-session-id:${session}`
     }
   }

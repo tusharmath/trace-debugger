@@ -9,6 +9,7 @@ import { eventJson, type SseEvent } from '../sse'
 import {
   arr,
   chain,
+  errorNote,
   isObject,
   makeMessage,
   normaliseRole,
@@ -46,7 +47,7 @@ function tools(body: JsonObject): ToolDefinition[] {
   })
 }
 
-export function chatUsage(u: JsonValue | undefined): ModelCall['usage'] {
+function chatUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {}
   return {
@@ -164,6 +165,6 @@ function replyFromJson(body: JsonObject, ctx: MessageContext): Partial<ModelCall
 export function chatReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
   if (events) return replyFromStream(events, ctx)
   if (isObject(body) && Array.isArray(body.choices)) return replyFromJson(body, ctx)
-  if (isObject(body) && isObject(body.error)) return { replyNote: str(body.error.message) ?? 'error' }
-  return {}
+  const note = errorNote(body)
+  return note ? { replyNote: note } : {}
 }

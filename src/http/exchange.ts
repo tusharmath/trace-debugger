@@ -1,11 +1,9 @@
 /** Small, format-level facts about one exchange, used by the list and filters. */
 
 import type { JsonValue } from '@/types/trace'
-import type { Exchange, HeaderPair, RequestPart } from './format'
+import type { Exchange, HeaderPair } from './format'
 
-const encoder = new TextEncoder()
-
-export interface ParsedUrl {
+interface ParsedUrl {
   host: string
   path: string
   /** Path plus query, for display. */
@@ -25,16 +23,6 @@ export function parseUrl(url: string): ParsedUrl {
 export function header(headers: HeaderPair[] | undefined, name: string): string | undefined {
   const lower = name.toLowerCase()
   return headers?.find(([n]) => n.toLowerCase() === lower)?.[1]
-}
-
-/** The size of a body in bytes: the recorded size, or the stored text. */
-export function bodySize(part: RequestPart | undefined): number | null {
-  if (!part) return null
-  if (part.body_meta) return part.body_meta.size
-  if (part.body === undefined) return 0
-  if (typeof part.body === 'string') return encoder.encode(part.body).length
-  // A JSON body is re-serialised after parsing, so this is close, not exact.
-  return encoder.encode(JSON.stringify(part.body)).length
 }
 
 /** Time to first byte: ms from the request start to the first body byte (or the headers). */

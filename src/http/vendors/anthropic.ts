@@ -10,8 +10,8 @@ import { eventJson, type SseEvent } from '../sse'
 import {
   arr,
   chain,
+  errorNote,
   isObject,
-  linkToolResults,
   makeMessage,
   num,
   parseArgs,
@@ -31,6 +31,9 @@ function contentText(content: JsonValue | undefined): string {
     .join('\n')
 }
 
+/** Blocks whose `input` streams as `input_json_delta` fragments. */
+const TOOL_BLOCKS = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use'])
+
 interface Parsed {
   text: string
   toolCalls: ToolCall[]
@@ -49,6 +52,7 @@ function parseBlocks(content: JsonValue | undefined): Parsed {
     switch (block.type) {
       case 'tool_use':
       case 'server_tool_use':
+      case 'mcp_tool_use':
         out.toolCalls.push({ id: str(block.id), name: str(block.name) ?? '?', args: block.input, raw: block })
         break
       case 'tool_result': {
@@ -80,13 +84,11 @@ function usage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const input = num(u.input_tokens)
   const output = num(u.output_tokens)
-  return {
-    input,
-    output,
-    total: input !== undefined || output !== undefined ? (input ?? 0) + (output ?? 0) : undefined,
-    cacheRead: num(u.cache_read_input_tokens),
-    cacheWrite: num(u.cache_creation_input_tokens),
-  }
+  const cacheRead = num(u.cache_read_input_tokens)
+  const cacheWrite = num(u.cache_creation_input_tokens)
+  const parts = [input, output, cacheRead, cacheWrite].filter((n): n is number => n !== undefined)
+  // `input_tokens` excludes cached tokens, so the total adds them back.
+  return { input, output, total: parts.length > 0 ? parts.reduce((a, b) => a + b, 0) : undefined, cacheRead, cacheWrite }
 }
 
 export function anthropicRequest(body: JsonObject, ctx: MessageContext): Pick<ModelCall, 'model' | 'messages' | 'tools'> & {
@@ -143,6 +145,13 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
   let stopReason: string | undefined
   let u: JsonObject = {}
   const errors: string[] = []
+  /** Apply the accumulated `input_json_delta` fragments of block `index`, once. */
+  const finishInput = (index: number) => {
+    const block = blocks[index]
+    const json = partialJson[index]
+    if (block && TOOL_BLOCKS.has(str(block.type) ?? '') && json) block.input = parseArgs(json)
+    partialJson[index] = ''
+  }
   for (const event of events) {
     const data = eventJson(event)
     if (!isObject(data)) continue
@@ -171,10 +180,7 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
       }
       case 'content_block_stop': {
         const index = num(data.index) ?? blocks.length - 1
-        const block = blocks[index]
-        if (block && (block.type === 'tool_use' || block.type === 'server_tool_use') && partialJson[index]) {
-          block.input = parseArgs(partialJson[index])
-        }
+        finishInput(index)
         break
       }
       case 'message_delta':
@@ -186,10 +192,9 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
         break
     }
   }
-  // Tool calls whose stream was cut before content_block_stop.
-  blocks.forEach((block, i) => {
-    if (block && block.type === 'tool_use' && block.input === undefined && partialJson[i]) block.input = parseArgs(partialJson[i])
-  })
+  // Tool calls whose stream was cut before content_block_stop: content_block_start
+  // already set `input: {}`, so the fragments that did arrive must win.
+  blocks.forEach((_, i) => finishInput(i))
   const content = blocks.filter(Boolean) as JsonValue[]
   const parsed = parseBlocks(content)
   const tokens = usage(u)
@@ -211,10 +216,7 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
 export function anthropicReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
   if (events) return replyFromStream(events, ctx)
   if (isObject(body) && body.type === 'message') return replyFromJson(body, ctx)
-  if (isObject(body) && isObject(body.error)) {
-    return { replyNote: `${str(body.error.type) ?? 'error'}: ${str(body.error.message) ?? ''}` }
-  }
-  return {}
+  const note = errorNote(body)
+  return note ? { replyNote: note } : {}
 }
 
-export { linkToolResults }

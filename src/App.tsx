@@ -12,26 +12,31 @@ import { EMPTY_FILTERS, type ExchangeFilters } from '@/http/filter'
 import { ExportRedacted } from '@/components/http/ExportRedacted'
 import { TraceUploader } from '@/components/TraceUploader'
 import { ThemeToggle } from '@/components/ThemeToggle'
-import type { TraceFile } from '@/http/format'
-import { groupExchanges } from '@/http/group'
+import type { Exchange, TraceFile } from '@/http/format'
+import { compareExchanges, groupExchanges } from '@/http/group'
 
 function App() {
   const [trace, setTrace] = useState<TraceFile | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   const [filters, setFilters] = useState<ExchangeFilters>(EMPTY_FILTERS)
   const [showWarnings, setShowWarnings] = useState(false)
+  /** Bumped on every load, so per-exchange view state never carries over to a new file. */
+  const [loadId, setLoadId] = useState(0)
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: 'trace-debugger:http-split', storage: window.localStorage })
 
   const onLoaded = useCallback((t: TraceFile) => {
     setTrace(t)
-    setSelected(t.exchanges.length > 0 ? 0 : null)
+    setLoadId((n) => n + 1)
+    // The first exchange to start, not the first in the file.
+    const first = t.exchanges.reduce<Exchange | null>((a, e) => (a === null || compareExchanges(e, a) < 0 ? e : a), null)
+    setSelected(first?.index ?? null)
     setFilters(EMPTY_FILTERS)
     setShowWarnings(t.warnings.some((w) => w.kind === 'missing-footer'))
   }, [])
 
   const grouping = useMemo(() => (trace ? groupExchanges(trace.exchanges) : null), [trace])
-  const current = grouping && selected !== null ? (grouping.analysed[selected] ?? null) : null
+  const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
 
   return (
@@ -120,7 +125,7 @@ function App() {
               />
               <ResizablePanel id="detail" defaultSize="55%" minSize="25%" className="min-w-0 overflow-y-auto">
                 {current ? (
-                  <ExchangeDetail exchange={current.exchange} call={current.call} />
+                  <ExchangeDetail key={`${loadId}:${current.exchange.index}`} exchange={current.exchange} call={current.call} />
                 ) : (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Select an exchange.</div>
                 )}

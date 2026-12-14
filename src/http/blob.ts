@@ -11,15 +11,15 @@
 
 import type { JsonObject, JsonValue } from '@/types/trace'
 
-export const BLOB_KEY = '$blob'
+const BLOB_KEY = '$blob'
 
 /** A `$blob` key followed by one or more `$`: an escaped literal. */
 const ESCAPED = /^\$blob\$+$/
 
 export class MissingBlobError extends Error {
   readonly hash: string
-  constructor(hash: string) {
-    super(`blob ${hash} is referenced before it is defined`)
+  constructor(hash: string, reason = 'is referenced before it is defined') {
+    super(`blob ${hash} ${reason}`)
     this.hash = hash
   }
 }
@@ -49,10 +49,6 @@ export class BlobStore {
     return this.raw.size
   }
 
-  has(hash: string): boolean {
-    return this.raw.has(hash)
-  }
-
   /** Record a `blob` line. A repeated hash keeps the first value. */
   define(hash: string, value: JsonValue): void {
     if (!this.raw.has(hash)) this.raw.set(hash, value)
@@ -73,25 +69,28 @@ export class BlobStore {
     return out
   }
 
+  /** Hashes being expanded right now: a blob that reaches itself is a cycle. */
+  private readonly expanding = new Set<string>()
+
   private resolve(hash: string): JsonValue {
     const done = this.expanded.get(hash)
     if (done !== undefined) return done
     const raw = this.raw.get(hash)
     if (raw === undefined) throw new MissingBlobError(hash)
-    const value = this.expand(raw)
-    this.expanded.set(hash, value)
-    return value
+    // The writer cannot produce a cycle; a hand-edited file can.
+    if (this.expanding.has(hash)) throw new MissingBlobError(hash, 'refers to itself')
+    this.expanding.add(hash)
+    try {
+      const value = this.expand(raw)
+      this.expanded.set(hash, value)
+      return value
+    } finally {
+      this.expanding.delete(hash)
+    }
   }
-}
 
-/** Collect every blob hash `value` refers to, directly. */
-export function referencedBlobs(value: JsonValue, out: Set<string> = new Set()): Set<string> {
-  const hash = blobReference(value)
-  if (hash !== null) {
-    out.add(hash)
-    return out
+  /** A blob's raw (unexpanded) value. */
+  rawValue(hash: string): JsonValue | undefined {
+    return this.raw.get(hash)
   }
-  if (Array.isArray(value)) value.forEach((item) => referencedBlobs(item, out))
-  else if (isObject(value)) Object.values(value).forEach((item) => referencedBlobs(item, out))
-  return out
 }

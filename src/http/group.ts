@@ -1,9 +1,10 @@
 /**
- * Grouping model calls into conversations, heuristically: the trace has no
- * conversation id. A session id in the request (Claude Code, opencode,
- * Codex, `prompt_cache_key`) decides first; otherwise a call continues the
- * conversation whose latest request is a prefix of its own messages.
- * Everything that is not a model call stays ungrouped.
+ * Ordering exchanges and grouping model calls into conversations,
+ * heuristically: the trace has no conversation id. A session id in the
+ * request (Claude Code, opencode, Codex, `prompt_cache_key`) decides first;
+ * otherwise a call continues the conversation whose latest request is a
+ * prefix of its own messages. Everything that is not a model call stays
+ * ungrouped.
  */
 
 import type { TraceMessage } from '@/types/trace'
@@ -15,7 +16,7 @@ export interface AnalysedExchange {
   call: ModelCall | null
 }
 
-export interface ConversationGroup {
+interface ConversationGroup {
   id: string
   /** `session` when grouped by a session id, `prefix` by message continuity. */
   basis: 'session' | 'prefix'
@@ -24,7 +25,10 @@ export interface ConversationGroup {
 }
 
 export interface Grouping {
-  analysed: AnalysedExchange[]
+  /** Every exchange, in start order (the file is in completion order). */
+  ordered: AnalysedExchange[]
+  /** Each exchange by its `index` (its position in the file). */
+  byIndex: Map<number, AnalysedExchange>
   groups: ConversationGroup[]
   ungrouped: AnalysedExchange[]
   /** Group id per exchange index. */
@@ -42,18 +46,34 @@ function isPrefix(prefix: string[], of: string[]): boolean {
   return prefix.every((s, i) => s === of[i])
 }
 
+function cmp<T>(a: T, b: T): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** The writer numbers exchanges as they start; compare ids numerically when they are numbers. */
+function compareIds(a: string, b: string): number {
+  const x = Number(a)
+  const y = Number(b)
+  if (a !== '' && b !== '' && Number.isFinite(x) && Number.isFinite(y)) return cmp(x, y)
+  return cmp(a, b)
+}
+
+/** Start order: `started_at` (ISO, so plain string order), then the id, then the position in the file. */
+export function compareExchanges(a: Exchange, b: Exchange): number {
+  return cmp(a.started_at, b.started_at) || compareIds(a.id, b.id) || cmp(a.index, b.index)
+}
+
 export function groupExchanges(exchanges: Exchange[]): Grouping {
-  const analysed = exchanges.map((exchange) => ({ exchange, call: modelCall(exchange) }))
+  const ordered = exchanges
+    .map((exchange) => ({ exchange, call: modelCall(exchange) }))
+    .sort((a, b) => compareExchanges(a.exchange, b.exchange))
+  const byIndex = new Map(ordered.map((a) => [a.exchange.index, a]))
   const groups: ConversationGroup[] = []
   const bySession = new Map<string, ConversationGroup>()
   const groupOf = new Map<number, string>()
+  /** Signatures of the latest request in each prefix group. */
   const latest = new Map<string, string[]>()
   const ungrouped: AnalysedExchange[] = []
-
-  // Order by start time; the file is in completion order.
-  const ordered = [...analysed].sort(
-    (a, b) => a.exchange.started_at.localeCompare(b.exchange.started_at) || a.exchange.index - b.exchange.index,
-  )
 
   for (const item of ordered) {
     const call = item.call
@@ -61,7 +81,6 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
       ungrouped.push(item)
       continue
     }
-    const sigs = call.messages.map(signature)
     let group: ConversationGroup | undefined
     if (call.sessionKey) {
       group = bySession.get(call.sessionKey)
@@ -71,6 +90,8 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
         groups.push(group)
       }
     } else {
+      // Only calls without a session need message signatures.
+      const sigs = call.messages.map(signature)
       // The longest earlier request that this one extends.
       let best = 0
       for (const candidate of groups) {
@@ -85,9 +106,9 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
         group = { id: `g${groups.length + 1}`, basis: 'prefix', label: '', exchanges: [] }
         groups.push(group)
       }
+      latest.set(group.id, sigs)
     }
     group.exchanges.push(item)
-    latest.set(group.id, sigs)
     groupOf.set(item.exchange.index, group.id)
   }
 
@@ -100,5 +121,5 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
       group.label = preview ? `${model} · ${preview.length > 60 ? `${preview.slice(0, 60)}…` : preview}` : `${model} call`
     }
   }
-  return { analysed, groups, ungrouped, groupOf }
+  return { ordered, byIndex, groups, ungrouped, groupOf }
 }
