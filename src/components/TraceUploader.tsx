@@ -1,13 +1,21 @@
 import { useCallback, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Upload, FileJson } from 'lucide-react'
-import { parseJsonl, readFileAsText } from '@/trace/parser'
-import { normalizeTrace } from '@/trace/normalize'
-import type { NormalizedTrace } from '@/types/trace'
+import { readTrace } from '@/http/reader'
+import type { TraceFile } from '@/http/format'
 
 interface TraceUploaderProps {
-  onLoaded: (trace: NormalizedTrace) => void
+  onLoaded: (trace: TraceFile) => void
   compact?: boolean
+}
+
+function readFileAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'))
+    reader.readAsText(file)
+  })
 }
 
 export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps) {
@@ -16,22 +24,12 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const handleFile = useCallback(
-    async (file: File) => {
+  const load = useCallback(
+    async (name: string, text: Promise<string>) => {
       setBusy(true)
       setError(null)
       try {
-        const text = await readFileAsText(file)
-        const parsed = parseJsonl(text, file.name)
-        if (parsed.records.length === 0 && parsed.errors.length > 0) {
-          setError(`No valid JSON records found (${parsed.errors.length} malformed lines).`)
-          return
-        }
-        if (parsed.records.length === 0) {
-          setError('The file contains no JSON records.')
-          return
-        }
-        onLoaded(normalizeTrace(parsed))
+        onLoaded(readTrace(await text, name))
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e))
       } finally {
@@ -46,25 +44,20 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
       e.preventDefault()
       setDragging(false)
       const file = e.dataTransfer.files[0]
-      if (file) void handleFile(file)
+      if (file) void load(file.name, readFileAsText(file))
     },
-    [handleFile],
+    [load],
   )
 
-  const loadSample = useCallback(async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const res = await fetch(`${import.meta.env.BASE_URL}sample-trace.jsonl`)
-      if (!res.ok) throw new Error(`Failed to fetch sample trace (${res.status})`)
-      const text = await res.text()
-      onLoaded(normalizeTrace(parseJsonl(text, 'sample-trace.jsonl')))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }, [onLoaded])
+  const loadSample = useCallback(() => {
+    void load(
+      'sample-trace.jsonl',
+      fetch(`${import.meta.env.BASE_URL}sample-trace.jsonl`).then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch sample trace (${res.status})`)
+        return res.text()
+      }),
+    )
+  }, [load])
 
   const input = (
     <input
@@ -74,7 +67,7 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
       className="hidden"
       onChange={(e) => {
         const file = e.target.files?.[0]
-        if (file) void handleFile(file)
+        if (file) void load(file.name, readFileAsText(file))
         e.target.value = ''
       }}
     />
@@ -84,57 +77,54 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
     return (
       <>
         {input}
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1.5 rounded-none px-2 text-xs"
-          disabled={busy}
-          onClick={() => inputRef.current?.click()}
-        >
+        <Button variant="outline" size="sm" className="h-6 rounded-none px-2 text-[11px]" onClick={() => inputRef.current?.click()} disabled={busy}>
           <Upload className="size-3" />
-          {busy ? 'Parsing…' : 'Upload JSONL'}
+          Open trace
         </Button>
+        {error && <span className="max-w-80 truncate font-mono text-[10px] text-red-600 dark:text-red-400" title={error}>{error}</span>}
       </>
     )
   }
 
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="w-full max-w-xl">
       {input}
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(e) => e.key === 'Enter' && inputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault()
           setDragging(true)
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`flex w-full max-w-lg cursor-pointer flex-col items-center gap-2 border border-dashed px-8 py-12 text-center transition-colors ${
-          dragging ? 'border-foreground bg-muted' : 'border-border hover:bg-muted/50'
-        }`}
+        onClick={() => inputRef.current?.click()}
+        className={`flex cursor-pointer flex-col items-center gap-2 border border-dashed px-6 py-10 text-center transition-colors ${dragging ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'}`}
       >
-        <FileJson className="size-8 text-muted-foreground" />
-        <div className="text-sm">
-          {busy ? 'Parsing…' : 'Drop a .jsonl trace file here, or click to browse'}
+        <FileJson className="size-6 text-muted-foreground" />
+        <div className="text-sm font-medium">Drop a Forge HTTP trace here</div>
+        <div className="max-w-md text-xs text-muted-foreground">
+          Record one with <code className="font-mono">http-trace.start</code> and <code className="font-mono">http-trace.stop</code> in Forge. The trace is read in your browser and never uploaded.
         </div>
-        <div className="font-mono text-xs text-muted-foreground">
-          Parsed locally — nothing leaves your browser
+        <div className="mt-1 flex gap-2">
+          <Button size="sm" className="h-7 rounded-none text-xs" disabled={busy}>
+            <Upload className="size-3" />
+            Choose file
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 rounded-none text-xs"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation()
+              loadSample()
+            }}
+          >
+            Load sample
+          </Button>
         </div>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 rounded-none px-2 font-mono text-xs text-muted-foreground"
-        disabled={busy}
-        onClick={() => void loadSample()}
-      >
-        or load the sample trace
-      </Button>
       {error && (
-        <div className="border border-red-200 bg-red-50 px-3 py-1.5 font-mono text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+        <div role="alert" className="mt-2 border border-red-200 bg-red-50/60 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
           {error}
         </div>
       )}

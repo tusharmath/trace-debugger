@@ -1,0 +1,252 @@
+import { useMemo, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { JsonViewer } from '@/components/JsonViewer'
+import { PlainText } from '@/components/MarkdownView'
+import { ConversationTree } from '@/components/ConversationTree'
+import { MessageInspector } from '@/components/MessageInspector'
+import { buildConversation } from '@/lib/conversationTree'
+import { buildBranchLocalOrdinals } from '@/lib/displayId'
+import { bodySize, formatBytes, formatMs, header, ttfb } from '@/http/exchange'
+import type { Exchange, HeaderPair, RequestPart, ResponsePart } from '@/http/format'
+import { sseEvents } from '@/http/sse'
+import { VENDOR_LABELS, type ModelCall } from '@/http/vendors'
+import type { JsonValue, TraceMessage } from '@/types/trace'
+import { OutcomeBadge, StatusBadge } from './badges'
+
+function Row({ name, value }: { name: string; value: React.ReactNode }) {
+  return (
+    <div className="flex gap-2 border-b border-border py-0.5 last:border-b-0">
+      <span className="w-28 shrink-0 font-mono text-[11px] text-muted-foreground">{name}</span>
+      <span className="min-w-0 break-all font-mono text-[11px]">{value}</span>
+    </div>
+  )
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="mb-3">
+      <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      {children}
+    </div>
+  )
+}
+
+function Headers({ headers }: { headers: HeaderPair[] }) {
+  if (headers.length === 0) return <div className="text-xs text-muted-foreground">No headers.</div>
+  return (
+    <div className="border border-border px-2 py-1">
+      {headers.map(([name, value], i) => (
+        <Row key={i} name={name} value={value === '[removed]' ? <span className="text-amber-700 dark:text-amber-300">[removed]</span> : value} />
+      ))}
+    </div>
+  )
+}
+
+/** A body: JSON tree, SSE events, text, or `body_meta` when not stored. */
+function Body({ part, label }: { part: RequestPart | ResponsePart; label: string }) {
+  const contentType = header(part.headers, 'content-type') ?? ''
+  const events = useMemo(() => {
+    if (!contentType.toLowerCase().startsWith('text/event-stream') || typeof part.body !== 'string') return null
+    return sseEvents(part.body, 'events' in part ? part.events : undefined)
+  }, [part, contentType])
+
+  if (part.body_meta) {
+    return (
+      <div className="border border-border px-2 py-1">
+        <div className="mb-1 text-xs text-muted-foreground">Body not stored: only JSON, SSE and text bodies are kept, up to 32 MiB.</div>
+        <Row name="content-type" value={part.body_meta.content_type || '—'} />
+        <Row name="size" value={`${part.body_meta.size.toLocaleString()} bytes`} />
+        <Row name="sha256" value={part.body_meta.sha256} />
+      </div>
+    )
+  }
+  if (part.body === undefined) return <div className="text-xs text-muted-foreground">No body.</div>
+  if (events) {
+    return (
+      <div className="border border-border">
+        <div className="grid grid-cols-[4rem_9rem_minmax(0,1fr)] gap-x-2 border-b border-border bg-muted/40 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <span className="text-right">at</span>
+          <span>event</span>
+          <span>data</span>
+        </div>
+        {events.map((e, i) => (
+          <details key={i} className="border-b border-border last:border-b-0">
+            <summary className="grid cursor-pointer grid-cols-[4rem_9rem_minmax(0,1fr)] gap-x-2 px-2 py-0.5 font-mono text-[11px] hover:bg-muted/40">
+              <span className="text-right tabular-nums text-muted-foreground">{formatMs(e.offsetMs)}</span>
+              <span className="truncate">{e.event}</span>
+              <span className="truncate text-muted-foreground">{e.data}</span>
+            </summary>
+            <div className="p-1">
+              <PlainText text={e.raw} />
+            </div>
+          </details>
+        ))}
+      </div>
+    )
+  }
+  if (typeof part.body === 'string') return <PlainText text={part.body} />
+  return <JsonViewer value={part.body as JsonValue} label={label} />
+}
+
+function RawView({ exchange }: { exchange: Exchange }) {
+  return (
+    <div>
+      <Section title="Request headers">
+        <Headers headers={exchange.request.headers} />
+      </Section>
+      <Section title="Request body">
+        <Body part={exchange.request} label="request body" />
+      </Section>
+      {exchange.response ? (
+        <>
+          <Section title="Response headers">
+            <Headers headers={exchange.response.headers} />
+          </Section>
+          <Section title="Response body">
+            <Body part={exchange.response} label="response body" />
+          </Section>
+        </>
+      ) : (
+        <Section title="Response">
+          <div className="text-xs text-muted-foreground">No response: the request failed before response headers arrived.</div>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+/** The request's messages plus the reply, rendered with the conversation tree. */
+function MessagesView({ call }: { call: ModelCall }) {
+  const conversation = useMemo(() => {
+    const messages: TraceMessage[] = [...call.messages]
+    if (call.reply) messages.push(call.reply)
+    const byId = new Map(messages.map((m) => [m.id, m]))
+    return buildConversation(messages[0]?.conversationId ?? 'call', messages, byId)
+  }, [call])
+  const [selectedId, setSelectedId] = useState<string | null>(call.reply?.id ?? null)
+  const selected = conversation.messages.find((m) => m.id === selectedId) ?? null
+  const ordinals = useMemo(() => buildBranchLocalOrdinals(conversation.roots), [conversation])
+
+  return (
+    <div className="flex flex-col gap-2">
+      {call.replyNote && (
+        <div className="border border-amber-300 bg-amber-50/60 px-2 py-1 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          {call.replyNote}
+        </div>
+      )}
+      <div className="max-h-[45vh] overflow-y-auto border border-border">
+        <ConversationTree conversation={conversation} selectedId={selectedId} onSelect={setSelectedId} />
+      </div>
+      <div className="border border-border">
+        <MessageInspector message={selected} displayOrdinals={ordinals} />
+      </div>
+    </div>
+  )
+}
+
+function ToolsView({ call }: { call: ModelCall }) {
+  if (call.tools.length === 0) return <div className="text-xs text-muted-foreground">The request offers no tools.</div>
+  return (
+    <div className="border border-border">
+      {call.tools.map((t, i) => (
+        <details key={i} className="border-b border-border last:border-b-0">
+          <summary className="cursor-pointer px-2 py-1 font-mono text-[11px] hover:bg-muted/40">
+            {t.name}
+            {t.description && <span className="ml-2 text-muted-foreground">{t.description.split('\n')[0].slice(0, 120)}</span>}
+          </summary>
+          <div className="p-1">{t.parameters !== undefined ? <JsonViewer value={t.parameters} label="parameters" /> : <span className="text-xs text-muted-foreground">No parameters.</span>}</div>
+        </details>
+      ))}
+    </div>
+  )
+}
+
+export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: ModelCall | null }) {
+  const usage = call?.usage
+  return (
+    <div className="px-3 py-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="font-mono text-xs font-medium">{exchange.method}</span>
+        <span className="min-w-0 break-all font-mono text-xs">{exchange.url}</span>
+      </div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <StatusBadge status={exchange.response?.status} />
+        <OutcomeBadge outcome={exchange.outcome} />
+        {call && (
+          <Badge variant="secondary" className="rounded-none px-1 py-0 font-mono text-[10px] font-normal">
+            {VENDOR_LABELS[call.vendor]}
+            {call.streamed ? ' · streamed' : ''}
+          </Badge>
+        )}
+        <span className="ml-auto font-mono text-[10px] text-muted-foreground">line {exchange.line}</span>
+      </div>
+      {exchange.error && (
+        <div className="mb-2 border border-red-200 bg-red-50/60 px-2 py-1 font-mono text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          {exchange.error}
+        </div>
+      )}
+
+      <Tabs defaultValue={call ? 'messages' : 'raw'} key={exchange.index}>
+        <TabsList className="h-7 w-full justify-start rounded-none border border-border bg-muted/40 p-0">
+          {(call ? [['messages', 'Messages'], ['tools', `Tools ${call.tools.length || ''}`], ['overview', 'Overview'], ['raw', 'Raw']] : [['overview', 'Overview'], ['raw', 'Raw']]).map(([value, label]) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="h-full rounded-none border-r border-border px-3 text-xs data-[state=active]:bg-background data-[state=active]:shadow-none"
+            >
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {call && (
+          <>
+            <TabsContent value="messages" className="mt-2">
+              <MessagesView call={call} />
+            </TabsContent>
+            <TabsContent value="tools" className="mt-2">
+              <ToolsView call={call} />
+            </TabsContent>
+          </>
+        )}
+        <TabsContent value="overview" className="mt-2">
+          <div className="border border-border px-2 py-1">
+            <Row name="id" value={exchange.id} />
+            <Row name="started" value={exchange.started_at} />
+            <Row name="headers" value={formatMs(exchange.headers_ms)} />
+            <Row name="first byte" value={formatMs(ttfb(exchange))} />
+            <Row name="total" value={formatMs(exchange.duration_ms)} />
+            <Row name="request size" value={formatBytes(bodySize(exchange.request))} />
+            <Row name="response size" value={formatBytes(bodySize(exchange.response))} />
+            {call && (
+              <>
+                <Row name="model" value={call.model ?? '—'} />
+                <Row name="stop reason" value={call.stopReason ?? '—'} />
+                <Row
+                  name="usage"
+                  value={
+                    usage
+                      ? [
+                          usage.input !== undefined && `in ${usage.input.toLocaleString()}`,
+                          usage.output !== undefined && `out ${usage.output.toLocaleString()}`,
+                          usage.cacheRead !== undefined && `cache read ${usage.cacheRead.toLocaleString()}`,
+                          usage.cacheWrite !== undefined && `cache write ${usage.cacheWrite.toLocaleString()}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || '—'
+                      : '—'
+                  }
+                />
+                <Row name="messages" value={call.messages.length} />
+                <Row name="session" value={call.sessionKey ?? '—'} />
+              </>
+            )}
+          </div>
+        </TabsContent>
+        <TabsContent value="raw" className="mt-2">
+          <RawView exchange={exchange} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

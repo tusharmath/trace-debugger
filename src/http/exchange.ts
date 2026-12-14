@@ -37,7 +37,7 @@ export function bodySize(part: RequestPart | undefined): number | null {
   return encoder.encode(JSON.stringify(part.body)).length
 }
 
-/** Milliseconds from the response headers to the first body byte. */
+/** Time to first byte: ms from the request start to the first body byte (or the headers). */
 export function ttfb(exchange: Exchange): number | null {
   return exchange.first_byte_ms ?? exchange.headers_ms ?? null
 }

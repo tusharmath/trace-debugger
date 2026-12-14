@@ -126,7 +126,7 @@ describe('groupExchanges', () => {
     const g = groupExchanges(fixture('openai-chat.jsonl').exchanges)
     expect(g.groups).toHaveLength(1)
     expect(g.groups[0].basis).toBe('prefix')
-    expect(g.groups[0].label).toBe('List files')
+    expect(g.groups[0].label).toBe('gpt-4.1 · List files')
     expect(g.groups[0].exchanges).toHaveLength(2)
   })
 
