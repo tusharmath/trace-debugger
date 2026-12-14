@@ -8,7 +8,8 @@
  * Every other string becomes `x`s of the same UTF-8 length; tool inputs,
  * tool results, schemas and metadata are opaque at any depth. Bodies of
  * non-model exchanges are opaque. Known keys and `$blob` references stay,
- * and each blob is redacted with the spec of the position it is used at.
+ * and each blob is redacted with the strict intersection of the specs of
+ * every position it is used at.
  *
  * Elsewhere: every line is rebuilt from the fields the reader uses, so
  * unknown fields are dropped. Only diagnostic headers keep their name and
@@ -24,7 +25,7 @@ import { userIdFor, userIdSession } from '../session'
 import { sseField, sseFrames, sseLines } from '../sse'
 import { placeholder } from '../utf8'
 import { detectVendor, type Vendor } from '../vendors'
-import { VENDOR_SPECS, type Spec } from './spec'
+import { meetSpecs, VENDOR_SPECS, type Spec } from './spec'
 
 export { placeholder }
 
@@ -214,15 +215,24 @@ function isObject(v: JsonValue | undefined): v is JsonObject {
   return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v)
 }
 
-/** Records the spec each blob is used with; conflicting uses fall back to opaque. */
+/**
+ * Records every spec each blob is used with. A blob used at several
+ * positions is redacted with the strict intersection of their specs
+ * (`meetSpecs`), so it keeps only what every position would keep.
+ */
 class BlobSpecs {
   readonly specs = new Map<string, Spec>()
+  private readonly uses = new Map<string, Spec[]>()
   private readonly queue: string[] = []
   use(hash: string, spec: Spec) {
-    const prev = this.specs.get(hash)
-    const next = prev === undefined || prev === spec ? spec : 'opaque'
-    if (prev !== next) {
-      this.specs.set(hash, next)
+    let list = this.uses.get(hash)
+    if (!list) this.uses.set(hash, (list = []))
+    // Spec objects are shared constants or memoised meets, so identity is enough.
+    if (list.includes(spec)) return
+    list.push(spec)
+    const merged = list.reduce((a, b) => meetSpecs(a, b))
+    if (merged !== this.specs.get(hash)) {
+      this.specs.set(hash, merged)
       this.queue.push(hash)
     }
   }

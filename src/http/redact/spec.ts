@@ -332,3 +332,78 @@ export const VENDOR_SPECS = {
   'openai-responses': OPENAI_RESPONSES,
   gemini: GEMINI,
 }
+
+/* ---------- combining the specs of one blob used at several positions ---------- */
+
+const meetMemo = new Map<Spec, Map<Spec, Spec>>()
+
+function meetStrings(a: string, b: string): Spec {
+  if (a === b) return a as Spec
+  if (a === 'opaque' || b === 'opaque') return 'opaque'
+  // `keep` and `enum` both keep identifiers; together they stay `enum`.
+  if ((a === 'keep' || a === 'enum') && (b === 'keep' || b === 'enum')) return 'enum'
+  // Any other pair: strings replaced, numbers kept, nested values opaque.
+  return 'scalar'
+}
+
+function meetObj(a: ObjSpec, b: ObjSpec): ObjSpec {
+  const fields: Record<string, Spec> = {}
+  const otherA = a.other ?? 'opaque'
+  const otherB = b.other ?? 'opaque'
+  // A field named by only one side is unknown to the other, so it falls to
+  // `other` here too, where an opaque default replaces its name as well.
+  for (const k of Object.keys(a.fields)) {
+    if (Object.hasOwn(b.fields, k)) fields[k] = meetSpecs(a.fields[k], b.fields[k])
+  }
+  return { kind: 'obj', fields, other: meetSpecs(otherA, otherB) }
+}
+
+function caseOf(s: ByTypeSpec, type: string): ObjSpec {
+  return Object.hasOwn(s.cases, type) ? s.cases[type] : s.otherwise
+}
+
+/**
+ * The strict intersection of two specs: a value redacted with the result
+ * keeps only what BOTH would keep. Used when one blob is referenced from
+ * two positions (an Anthropic block and an OpenAI chat part, say).
+ *
+ * - `opaque` on either side wins; equal specs stay as they are.
+ * - Strings: `keep` and `enum` meet at `enum`; any other pair is `scalar`.
+ * - Objects: a field named by both sides keeps what both allow for it; a
+ *   field named by one side only is treated as unknown (`opaque`, its
+ *   name replaced too). The unknown-key default meets the same way.
+ * - A by-type spec meets an object spec case by case, and two by-type
+ *   specs meet on the union of their cases.
+ * - Anything else (a list against an object, a string spec against a
+ *   structured one) is `opaque`.
+ *
+ * Results are memoised, so the same pair always gives the same object.
+ */
+export function meetSpecs(a: Spec, b: Spec): Spec {
+  if (a === b) return a
+  const cached = meetMemo.get(a)?.get(b)
+  if (cached !== undefined) return cached
+  let out: Spec
+  if (a === 'opaque' || b === 'opaque') out = 'opaque'
+  else if (typeof a === 'string' && typeof b === 'string') out = meetStrings(a, b)
+  else if (typeof a === 'string' || typeof b === 'string') out = 'opaque'
+  else if (a.kind === 'items' && b.kind === 'items') out = { kind: 'items', item: meetSpecs(a.item, b.item) }
+  else if (a.kind === 'items' || b.kind === 'items') out = 'opaque'
+  else if (a.kind === 'obj' && b.kind === 'obj') out = meetObj(a, b)
+  else if (a.kind === 'by-type' && b.kind === 'by-type') {
+    const cases: Record<string, ObjSpec> = {}
+    for (const t of new Set([...Object.keys(a.cases), ...Object.keys(b.cases)])) cases[t] = meetObj(caseOf(a, t), caseOf(b, t))
+    out = { kind: 'by-type', cases, otherwise: meetObj(a.otherwise, b.otherwise) }
+  } else {
+    const byType = (a.kind === 'by-type' ? a : b) as ByTypeSpec
+    const plain = (a.kind === 'obj' ? a : b) as ObjSpec
+    const cases: Record<string, ObjSpec> = {}
+    for (const [t, c] of Object.entries(byType.cases)) cases[t] = meetObj(c, plain)
+    out = { kind: 'by-type', cases, otherwise: meetObj(byType.otherwise, plain) }
+  }
+  let row = meetMemo.get(a)
+  if (!row) meetMemo.set(a, (row = new Map()))
+  row.set(b, out)
+  return out
+}
+

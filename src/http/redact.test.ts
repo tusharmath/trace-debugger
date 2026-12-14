@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { groupExchanges } from './group'
 import { readTrace } from './reader'
+import { meetSpecs } from './redact/spec'
 import { placeholder, redactContentType, redactedFileName, redactError, redactTrace, redactUrl } from './redact'
 import { sseEvents } from './sse'
 import { fixture, fixtureText } from './testing'
@@ -374,5 +375,69 @@ describe('follow-up minors', () => {
     const raw = JSON.parse(redactTrace(t).trim().split('\n')[1]) as { request: object; response: { body_meta: object } }
     expect(raw.request).toEqual({ headers: [] })
     expect(raw.response.body_meta).toEqual({ content_type: 'image/png', size: 3, sha256: 'ab'.repeat(32) })
+  })
+})
+
+describe('a blob used at positions with different specs', () => {
+  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const json = [['content-type', 'application/json']]
+  const exchange = (id: number, url: string, body: object) =>
+    JSON.stringify({ type: 'exchange', id: String(id), started_at: `2026-12-14T06:00:0${id}.000Z`, method: 'POST', url, request: { headers: json, body }, duration_ms: 1, outcome: 'complete' })
+  /**
+   * One text block (blob b1) used as an Anthropic content block and as an
+   * OpenAI chat content part. It also carries fields only one side keeps:
+   * `cache_control` (Anthropic), `image_url` (chat) and a `citations`-like
+   * field opaque on one side.
+   */
+  const block = {
+    type: 'text',
+    text: 'LEAK_TEXT shared text',
+    cache_control: { type: 'ephemeral', ttl: '5m' },
+    image_url: { url: 'https://LEAK_IMAGE.example.com/x.png', detail: 'LEAK_DETAIL' },
+    source: { type: 'LEAK_SOURCE', media_type: 'LEAK_MEDIA' },
+  }
+  const lines = [
+    HEADER,
+    JSON.stringify({ type: 'blob', hash: 'sha256:b1', value: block }),
+    exchange(1, 'https://api.anthropic.com/v1/messages', { model: 'claude', max_tokens: 1, messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }] }),
+    exchange(2, 'https://gateway.example.com/v1/chat/completions', { model: 'gpt', messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }] }),
+  ]
+  const original = readTrace(lines.join('\n') + '\n', 'shared')
+  const text = redactTrace(original)
+  const redactedBlob = JSON.parse(text.trim().split('\n')[1]).value as Record<string, unknown>
+
+  it('keeps the structure both specs keep', () => {
+    expect(redactedBlob.type).toBe('text')
+    expect(redactedBlob.text).toBe(placeholder(block.text))
+    const back = readTrace(text, 'shared')
+    expect(back.exchanges.map((e) => modelCall(e)!.messages[0].contentText)).toEqual([placeholder(block.text), placeholder(block.text)])
+  })
+
+  it('drops what only one spec keeps, field names included', () => {
+    expect(markers(text)).toEqual([])
+    expect(text).not.toMatch(/cache_control|image_url|ephemeral|5m|media_type|source/)
+    // The one-sided fields are still there, as opaque placeholders.
+    expect(Object.keys(redactedBlob)).toHaveLength(5)
+  })
+
+  it('is the same whichever position is seen first', () => {
+    const swapped = [lines[0], lines[1], lines[3].replace('"id":"2"', '"id":"1"').replace(':02.', ':01.'), lines[2].replace('"id":"1"', '"id":"2"').replace(':01.', ':02.')]
+    const other = redactTrace(readTrace(swapped.join('\n') + '\n', 'shared'))
+    expect(JSON.parse(other.trim().split('\n')[1]).value).toEqual(redactedBlob)
+  })
+})
+
+describe('meetSpecs', () => {
+  it('fails closed', () => {
+    expect(meetSpecs('opaque', 'keep')).toBe('opaque')
+    expect(meetSpecs('keep', 'enum')).toBe('enum')
+    expect(meetSpecs('keep', 'scalar')).toBe('scalar')
+    expect(meetSpecs('enum', 'session')).toBe('scalar')
+    expect(meetSpecs('keep', { kind: 'items', item: 'keep' })).toBe('opaque')
+    expect(meetSpecs({ kind: 'items', item: 'keep' }, { kind: 'obj', fields: {} })).toBe('opaque')
+    const a = { kind: 'obj' as const, fields: { type: 'keep' as const, only_a: 'keep' as const, both: 'scalar' as const } }
+    const b = { kind: 'obj' as const, fields: { type: 'enum' as const, both: 'opaque' as const }, other: 'scalar' as const }
+    expect(meetSpecs(a, b)).toEqual({ kind: 'obj', fields: { type: 'enum', both: 'opaque' }, other: 'opaque' })
+    expect(meetSpecs(a, b)).toBe(meetSpecs(a, b))
   })
 })
