@@ -26,7 +26,6 @@ interface ConversationTreeProps {
   conversation: Conversation
   selectedId: string | null
   onSelect: (id: string) => void
-  windowMessageIds?: Set<string>
 }
 
 const ROLE_FILTERS: MessageRole[] = ['user', 'assistant', 'system', 'tool']
@@ -77,7 +76,6 @@ export function ConversationTree({
   conversation,
   selectedId,
   onSelect,
-  windowMessageIds,
 }: ConversationTreeProps) {
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<string[]>([])
@@ -90,10 +88,9 @@ export function ConversationTree({
   const visibleRoots = useMemo(() => {
     const roles = new Set(roleFilter)
     return filterTree(conversation.roots, (node) => {
-      if (windowMessageIds && !windowMessageIds.has(node.message.id)) return false
       return !filtering || matchesFilters(node, query, roles, onlyTools, onlyErrors)
     })
-  }, [conversation.roots, filtering, query, roleFilter, onlyTools, onlyErrors, windowMessageIds])
+  }, [conversation.roots, filtering, query, roleFilter, onlyTools, onlyErrors])
 
   const errorMessages = useMemo(
     () => flattenTree(conversation.roots).filter((n) => n.message.errors.length > 0),

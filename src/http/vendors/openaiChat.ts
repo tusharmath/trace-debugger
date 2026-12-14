@@ -47,7 +47,7 @@ function tools(body: JsonObject): ToolDefinition[] {
   })
 }
 
-export function chatUsage(u: JsonValue | undefined): ModelCall['usage'] {
+function chatUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {}
   return {

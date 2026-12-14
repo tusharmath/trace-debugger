@@ -25,13 +25,13 @@ export type Spec =
   | ObjSpec
   | ItemsSpec
 
-export interface ObjSpec {
+interface ObjSpec {
   kind: 'obj'
   fields: Record<string, Spec>
   other?: Spec
 }
 
-export interface ItemsSpec {
+interface ItemsSpec {
   kind: 'items'
   item: Spec
 }
@@ -70,7 +70,7 @@ const anthropicBlock = obj({
 const anthropicMessage = obj({ role: 'keep', content: items(anthropicBlock) })
 
 /** `metadata.user_id`: handled specially, it carries the Claude Code session. */
-export const ANTHROPIC_USER_ID: Spec = 'session'
+const ANTHROPIC_USER_ID: Spec = 'session'
 
 const anthropicReply = obj({
   id: 'keep',
@@ -84,7 +84,7 @@ const anthropicReply = obj({
   error,
 })
 
-export const ANTHROPIC = {
+const ANTHROPIC = {
   request: obj({
     model: 'keep',
     system: items(anthropicBlock),
@@ -146,7 +146,7 @@ const chatReply = obj({
   error,
 })
 
-export const OPENAI_CHAT = {
+const OPENAI_CHAT = {
   request: obj({
     model: 'keep',
     messages: items(chatMessage),
@@ -204,7 +204,7 @@ const responsesFields: Record<string, Spec> = {
 }
 const responsesObject = obj(responsesFields)
 
-export const OPENAI_RESPONSES = {
+const OPENAI_RESPONSES = {
   request: responsesObject,
   reply: responsesObject,
   event: obj({
@@ -265,7 +265,7 @@ const geminiReply = obj({
   error,
 })
 
-export const GEMINI = {
+const GEMINI = {
   request: obj({
     contents: items(geminiContent),
     systemInstruction: geminiContent,

@@ -3,7 +3,7 @@
 import type { JsonValue } from '@/types/trace'
 import type { Exchange, HeaderPair } from './format'
 
-export interface ParsedUrl {
+interface ParsedUrl {
   host: string
   path: string
   /** Path plus query, for display. */

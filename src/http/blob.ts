@@ -11,7 +11,7 @@
 
 import type { JsonObject, JsonValue } from '@/types/trace'
 
-export const BLOB_KEY = '$blob'
+const BLOB_KEY = '$blob'
 
 /** A `$blob` key followed by one or more `$`: an escaped literal. */
 const ESCAPED = /^\$blob\$+$/
