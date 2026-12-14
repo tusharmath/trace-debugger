@@ -25,7 +25,7 @@ import { userIdFor, userIdSession } from '../session'
 import { sseField, sseFrames, sseLines } from '../sse'
 import { placeholder } from '../utf8'
 import { detectVendor, type Vendor } from '../vendors'
-import { meetSpecs, VENDOR_SPECS, type Spec } from './spec'
+import { meetSpecs, VENDOR_SPECS, type MeetMemo, type Spec } from './spec'
 
 export { placeholder }
 
@@ -140,6 +140,9 @@ const ID_AFTER = new Set(['projects', 'locations', 'endpoints', 'deployments', '
  * A shape rule (short lowercase word) would also keep a word-like secret,
  * so only these are kept.
  */
+/** A model RPC suffix on the last path segment, kept so vendor detection still works. */
+const MODEL_RPC = /:(?:streamGenerateContent|generateContent|countTokens|rawPredict|streamRawPredict|predict|serverStreamingPredict)$/i
+
 const KNOWN_FIRST_SEGMENTS = new Set(['mcp', 'api', 'v1', 'v2', 'v3', 'graphql', 'oauth', 'token', 'models', 'user', 'users', 'repos', 'search', 'auth', 'sse', 'messages', '.well-known'])
 
 function keepFirstSegment(segment: string): boolean {
@@ -167,8 +170,14 @@ export function redactUrl(url: string, isModel: boolean): string {
   const path = segments
     .map((s, i) => {
       if (s === '' || i === 0) return s
-      // An id keeps a `:method` suffix (`endpoints/<id>:streamGenerateContent`), so the vendor is still detected.
-      if (isModel) return ID_AFTER.has(segments[i - 1].toLowerCase()) ? s.replace(/^[^:]+/, REDACTED) : s
+      if (isModel) {
+        if (!ID_AFTER.has(segments[i - 1].toLowerCase())) return s
+        // Only the last segment keeps a known model RPC suffix
+        // (`endpoints/<id>:streamGenerateContent`), so the vendor is still
+        // detected. Any other colon is part of the id (`acme.com:project`).
+        const rpc = i === segments.length - 1 ? MODEL_RPC.exec(s) : null
+        return rpc ? `${REDACTED}${rpc[0]}` : REDACTED
+      }
       return i === 1 && keepFirstSegment(s) ? s : REDACTED
     })
     .join('/')
@@ -223,6 +232,7 @@ function isObject(v: JsonValue | undefined): v is JsonObject {
 class BlobSpecs {
   readonly specs = new Map<string, Spec>()
   private readonly uses = new Map<string, Spec[]>()
+  private readonly memo: MeetMemo = new Map()
   private readonly queue: string[] = []
   use(hash: string, spec: Spec) {
     let list = this.uses.get(hash)
@@ -230,7 +240,7 @@ class BlobSpecs {
     // Spec objects are shared constants or memoised meets, so identity is enough.
     if (list.includes(spec)) return
     list.push(spec)
-    const merged = list.reduce((a, b) => meetSpecs(a, b))
+    const merged = list.reduce((a, b) => meetSpecs(a, b, this.memo))
     if (merged !== this.specs.get(hash)) {
       this.specs.set(hash, merged)
       this.queue.push(hash)
@@ -283,7 +293,6 @@ function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
     const out: JsonObject = {}
     for (const [k, v] of Object.entries(value)) {
       if (Object.hasOwn(spec.fields, k)) out[k] = redactValue(v, spec.fields[k], walk)
-      else if (spec.other !== undefined && spec.other !== 'opaque') out[k] = redactValue(v, spec.other, walk)
       else opaqueEntry(out, k, v, walk)
     }
     return out

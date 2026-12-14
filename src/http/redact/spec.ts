@@ -29,10 +29,10 @@ export type Spec =
   | ItemsSpec
   | ByTypeSpec
 
+/** An object: listed fields use their spec; any other key is opaque, its name replaced too. */
 interface ObjSpec {
   kind: 'obj'
   fields: Record<string, Spec>
-  other?: Spec
 }
 
 /** An object whose spec depends on its `type` field. */
@@ -47,7 +47,7 @@ interface ItemsSpec {
   item: Spec
 }
 
-const obj = (fields: Record<string, Spec>, other?: Spec): ObjSpec => ({ kind: 'obj', fields, other })
+const obj = (fields: Record<string, Spec>): ObjSpec => ({ kind: 'obj', fields })
 
 /** Request parameters every vendor may send; their numbers and booleans explain a call. */
 const PARAMS: Record<string, Spec> = {
@@ -290,7 +290,6 @@ const geminiPart = obj(
     fileData: geminiFile,
     file_data: geminiFile,
   },
-  'opaque',
 )
 const geminiContent = obj({ role: 'keep', parts: items(geminiPart) })
 const geminiDeclaration = obj({ name: 'keep', description: 'scalar', parameters: 'opaque', parametersJsonSchema: 'opaque', parameters_json_schema: 'opaque' })
@@ -326,16 +325,25 @@ const GEMINI = {
   event: geminiReply,
 }
 
-export const VENDOR_SPECS = {
+function deepFreeze<T>(v: T, seen = new Set<unknown>()): T {
+  if (v === null || typeof v !== 'object' || seen.has(v)) return v
+  seen.add(v)
+  for (const x of Object.values(v)) deepFreeze(x, seen)
+  return Object.freeze(v)
+}
+
+/** Frozen, so no redaction can change a spec another one shares. */
+export const VENDOR_SPECS = deepFreeze({
   anthropic: ANTHROPIC,
   'openai-chat': OPENAI_CHAT,
   'openai-responses': OPENAI_RESPONSES,
   gemini: GEMINI,
-}
+})
 
 /* ---------- combining the specs of one blob used at several positions ---------- */
 
-const meetMemo = new Map<Spec, Map<Spec, Spec>>()
+/** Meets already computed, for one export. Both orders of a pair are cached. */
+export type MeetMemo = Map<Spec, Map<Spec, Spec>>
 
 function meetStrings(a: string, b: string): Spec {
   if (a === b) return a as Spec
@@ -346,16 +354,14 @@ function meetStrings(a: string, b: string): Spec {
   return 'scalar'
 }
 
-function meetObj(a: ObjSpec, b: ObjSpec): ObjSpec {
+function meetObj(a: ObjSpec, b: ObjSpec, memo: MeetMemo): ObjSpec {
   const fields: Record<string, Spec> = {}
-  const otherA = a.other ?? 'opaque'
-  const otherB = b.other ?? 'opaque'
-  // A field named by only one side is unknown to the other, so it falls to
-  // `other` here too, where an opaque default replaces its name as well.
+  // A field named by only one side is unknown to the other, so it is left
+  // out: unknown keys are opaque, names included.
   for (const k of Object.keys(a.fields)) {
-    if (Object.hasOwn(b.fields, k)) fields[k] = meetSpecs(a.fields[k], b.fields[k])
+    if (Object.hasOwn(b.fields, k)) fields[k] = meetSpecs(a.fields[k], b.fields[k], memo)
   }
-  return { kind: 'obj', fields, other: meetSpecs(otherA, otherB) }
+  return { kind: 'obj', fields }
 }
 
 function caseOf(s: ByTypeSpec, type: string): ObjSpec {
@@ -371,39 +377,45 @@ function caseOf(s: ByTypeSpec, type: string): ObjSpec {
  * - Strings: `keep` and `enum` meet at `enum`; any other pair is `scalar`.
  * - Objects: a field named by both sides keeps what both allow for it; a
  *   field named by one side only is treated as unknown (`opaque`, its
- *   name replaced too). The unknown-key default meets the same way.
+ *   name replaced too).
  * - A by-type spec meets an object spec case by case, and two by-type
  *   specs meet on the union of their cases.
  * - Anything else (a list against an object, a string spec against a
  *   structured one) is `opaque`.
  *
- * Results are memoised, so the same pair always gives the same object.
+ * Results are memoised in `memo` (one per export), so the same pair, in
+ * either order, gives the same object.
  */
-export function meetSpecs(a: Spec, b: Spec): Spec {
+export function meetSpecs(a: Spec, b: Spec, memo: MeetMemo): Spec {
   if (a === b) return a
-  const cached = meetMemo.get(a)?.get(b)
+  const cached = memo.get(a)?.get(b)
   if (cached !== undefined) return cached
   let out: Spec
   if (a === 'opaque' || b === 'opaque') out = 'opaque'
   else if (typeof a === 'string' && typeof b === 'string') out = meetStrings(a, b)
   else if (typeof a === 'string' || typeof b === 'string') out = 'opaque'
-  else if (a.kind === 'items' && b.kind === 'items') out = { kind: 'items', item: meetSpecs(a.item, b.item) }
+  else if (a.kind === 'items' && b.kind === 'items') out = { kind: 'items', item: meetSpecs(a.item, b.item, memo) }
   else if (a.kind === 'items' || b.kind === 'items') out = 'opaque'
-  else if (a.kind === 'obj' && b.kind === 'obj') out = meetObj(a, b)
+  else if (a.kind === 'obj' && b.kind === 'obj') out = meetObj(a, b, memo)
   else if (a.kind === 'by-type' && b.kind === 'by-type') {
     const cases: Record<string, ObjSpec> = {}
-    for (const t of new Set([...Object.keys(a.cases), ...Object.keys(b.cases)])) cases[t] = meetObj(caseOf(a, t), caseOf(b, t))
-    out = { kind: 'by-type', cases, otherwise: meetObj(a.otherwise, b.otherwise) }
+    for (const t of new Set([...Object.keys(a.cases), ...Object.keys(b.cases)])) cases[t] = meetObj(caseOf(a, t), caseOf(b, t), memo)
+    out = { kind: 'by-type', cases, otherwise: meetObj(a.otherwise, b.otherwise, memo) }
   } else {
     const byType = (a.kind === 'by-type' ? a : b) as ByTypeSpec
     const plain = (a.kind === 'obj' ? a : b) as ObjSpec
     const cases: Record<string, ObjSpec> = {}
-    for (const [t, c] of Object.entries(byType.cases)) cases[t] = meetObj(c, plain)
-    out = { kind: 'by-type', cases, otherwise: meetObj(byType.otherwise, plain) }
+    for (const [t, c] of Object.entries(byType.cases)) cases[t] = meetObj(c, plain, memo)
+    out = { kind: 'by-type', cases, otherwise: meetObj(byType.otherwise, plain, memo) }
   }
-  let row = meetMemo.get(a)
-  if (!row) meetMemo.set(a, (row = new Map()))
-  row.set(b, out)
+  for (const [x, y] of [
+    [a, b],
+    [b, a],
+  ]) {
+    let row = memo.get(x)
+    if (!row) memo.set(x, (row = new Map()))
+    row.set(y, out)
+  }
   return out
 }
 

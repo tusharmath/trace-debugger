@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { groupExchanges } from './group'
 import { readTrace } from './reader'
-import { meetSpecs } from './redact/spec'
+import { meetSpecs, VENDOR_SPECS, type MeetMemo } from './redact/spec'
 import { placeholder, redactContentType, redactedFileName, redactError, redactTrace, redactUrl } from './redact'
 import { sseEvents } from './sse'
 import { fixture, fixtureText } from './testing'
@@ -331,7 +331,6 @@ describe('follow-up minors', () => {
     const redacted = readTrace(redactTrace(t), 'x').exchanges[0]
     expect(redacted.url).toBe('https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/endpoints/[redacted]:streamGenerateContent?alt=[redacted]')
     expect(detectVendor(redacted)).toBe('gemini')
-    expect(redactUrl('https://h.dev/v1/projects/p1:batch/x', true)).toBe('https://h.dev/v1/projects/[redacted]:batch/x')
   })
 
   it('keeps name only on Responses call items (4)', () => {
@@ -428,16 +427,69 @@ describe('a blob used at positions with different specs', () => {
 })
 
 describe('meetSpecs', () => {
+  const m = (): MeetMemo => new Map()
   it('fails closed', () => {
-    expect(meetSpecs('opaque', 'keep')).toBe('opaque')
-    expect(meetSpecs('keep', 'enum')).toBe('enum')
-    expect(meetSpecs('keep', 'scalar')).toBe('scalar')
-    expect(meetSpecs('enum', 'session')).toBe('scalar')
-    expect(meetSpecs('keep', { kind: 'items', item: 'keep' })).toBe('opaque')
-    expect(meetSpecs({ kind: 'items', item: 'keep' }, { kind: 'obj', fields: {} })).toBe('opaque')
+    const memo = m()
+    expect(meetSpecs('opaque', 'keep', memo)).toBe('opaque')
+    expect(meetSpecs('keep', 'enum', memo)).toBe('enum')
+    expect(meetSpecs('keep', 'scalar', memo)).toBe('scalar')
+    expect(meetSpecs('enum', 'session', memo)).toBe('scalar')
+    expect(meetSpecs('keep', { kind: 'items', item: 'keep' }, memo)).toBe('opaque')
+    expect(meetSpecs({ kind: 'items', item: 'keep' }, { kind: 'obj', fields: {} }, memo)).toBe('opaque')
     const a = { kind: 'obj' as const, fields: { type: 'keep' as const, only_a: 'keep' as const, both: 'scalar' as const } }
-    const b = { kind: 'obj' as const, fields: { type: 'enum' as const, both: 'opaque' as const }, other: 'scalar' as const }
-    expect(meetSpecs(a, b)).toEqual({ kind: 'obj', fields: { type: 'enum', both: 'opaque' }, other: 'opaque' })
-    expect(meetSpecs(a, b)).toBe(meetSpecs(a, b))
+    const b = { kind: 'obj' as const, fields: { type: 'enum' as const, both: 'opaque' as const } }
+    expect(meetSpecs(a, b, memo)).toEqual({ kind: 'obj', fields: { type: 'enum', both: 'opaque' } })
+  })
+
+  it('keeps a field opaque on one side opaque after the meet (1)', () => {
+    const a = { kind: 'obj' as const, fields: { type: 'keep' as const, secret: 'opaque' as const } }
+    const b = { kind: 'obj' as const, fields: { type: 'keep' as const, secret: 'keep' as const } }
+    const c = { kind: 'obj' as const, fields: { type: 'keep' as const } }
+    expect(meetSpecs(a, b, m())).toEqual({ kind: 'obj', fields: { type: 'keep', secret: 'opaque' } })
+    // Named on one side only: left out, so it is an unknown key, which is opaque.
+    expect(meetSpecs(b, c, m())).toEqual({ kind: 'obj', fields: { type: 'keep' } })
+  })
+
+  it('caches both orders within one memo, and nothing across memos (2)', () => {
+    const a = { kind: 'obj' as const, fields: { x: 'keep' as const } }
+    const b = { kind: 'obj' as const, fields: { x: 'enum' as const } }
+    const memo = m()
+    const ab = meetSpecs(a, b, memo)
+    expect(meetSpecs(b, a, memo)).toBe(ab)
+    expect(meetSpecs(a, b, memo)).toBe(ab)
+    const other = meetSpecs(a, b, m())
+    expect(other).toEqual(ab)
+    expect(other).not.toBe(ab)
+  })
+
+  it('freezes the vendor specs deeply (2)', () => {
+    expect(Object.isFrozen(VENDOR_SPECS)).toBe(true)
+    expect(Object.isFrozen(VENDOR_SPECS.anthropic)).toBe(true)
+    const stack: unknown[] = [VENDOR_SPECS]
+    const seen = new Set<unknown>()
+    while (stack.length) {
+      const v = stack.pop()
+      if (v === null || typeof v !== 'object' || seen.has(v)) continue
+      seen.add(v)
+      expect(Object.isFrozen(v)).toBe(true)
+      stack.push(...Object.values(v))
+    }
+    expect(seen.size).toBeGreaterThan(20)
+  })
+})
+
+describe('id segments with a colon (3)', () => {
+  it('redacts a domain-scoped project id whole', () => {
+    expect(redactUrl('https://us-central1-aiplatform.googleapis.com/v1/projects/acme.com:LEAKSECRET/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent', true)).toBe(
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/publishers/google/models/gemini-2.5-pro:generateContent',
+    )
+  })
+  it('redacts a colon tenant id whole', () => {
+    expect(redactUrl('https://gw.dev/tenants/LEAKTENANT:LEAKSUB/v1/chat/completions', true)).toBe('https://gw.dev/tenants/[redacted]/v1/chat/completions')
+    expect(redactUrl('https://h.dev/v1/projects/p1:batch/x', true)).toBe('https://h.dev/v1/projects/[redacted]/x')
+  })
+  it('keeps only a known model RPC suffix on the last segment', () => {
+    expect(redactUrl('https://h.dev/v1/endpoints/LEAKID:LEAKRPC', true)).toBe('https://h.dev/v1/endpoints/[redacted]')
+    expect(redactUrl('https://h.dev/v1/endpoints/LEAKID:rawPredict', true)).toBe('https://h.dev/v1/endpoints/[redacted]:rawPredict')
   })
 })
