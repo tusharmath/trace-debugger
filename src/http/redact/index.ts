@@ -7,17 +7,20 @@
  * (roles, block types, models, tool names, ids, stop reasons, usage).
  * Every other string becomes `x`s of the same UTF-8 length; tool inputs,
  * tool results, schemas and metadata are opaque at any depth. Bodies of
- * non-model exchanges are opaque. Object keys and `$blob` references stay,
+ * non-model exchanges are opaque. Known keys and `$blob` references stay,
  * and each blob is redacted with the spec of the position it is used at.
  *
- * Elsewhere: only diagnostic headers keep their value; session ids become
- * stable pseudonyms (`session-1`) so grouping still works; query values,
- * non-model URL paths, the machine id and error messages are replaced.
+ * Elsewhere: every line is rebuilt from the fields the reader uses, so
+ * unknown fields are dropped. Only diagnostic headers keep their name and
+ * value; session ids become stable pseudonyms (`session-1`) so grouping
+ * still works; query values, ids in URL paths, non-model paths, the
+ * machine id and error messages are replaced.
  */
 
 import type { JsonObject, JsonValue } from '@/types/trace'
 import { blobReference } from '../blob'
-import type { SourceLine, TraceFile } from '../format'
+import { TRACE_FORMAT, TRACE_VERSION, type SourceLine, type TraceFile } from '../format'
+import { userIdFor, userIdSession } from '../session'
 import { sseField, sseFrames, sseLines } from '../sse'
 import { placeholder } from '../utf8'
 import { detectVendor, type Vendor } from '../vendors'
@@ -56,52 +59,88 @@ const KEEP_HEADERS = new Set([
 /** Headers carrying a session id: pseudonymised, so grouping survives. */
 const SESSION_HEADERS = new Set(['x-claude-code-session-id', 'x-opencode-session', 'session_id', 'session-id'])
 
-function keepHeader(name: string): boolean {
-  return KEEP_HEADERS.has(name) || name.includes('ratelimit')
-}
+/** Rate-limit headers: kept when their value looks like a count, a time or a status. */
+const RATELIMIT_PREFIXES = ['x-ratelimit-', 'anthropic-ratelimit-', 'ratelimit-', 'x-ms-ratelimit-']
+const RATELIMIT_VALUE = /^[\w., :-]{1,64}$/
 
 /** Short identifier-like strings: kept at `keep`/`enum` positions; anything else is content. */
 const IDENTIFIER = /^[\w.:/@+-]{1,128}$/
 
-/** Stable pseudonyms for session ids, per export. */
+/** Stable pseudonyms per export: `session-1`, `x-redacted-1`, … */
 class Pseudonyms {
   private readonly map = new Map<string, string>()
+  private readonly prefix: string
+  constructor(prefix: string) {
+    this.prefix = prefix
+  }
   get(value: string): string {
     let name = this.map.get(value)
     if (!name) {
-      name = `session-${this.map.size + 1}`
+      name = `${this.prefix}${this.map.size + 1}`
       this.map.set(value, name)
     }
     return name
   }
 }
 
-/** The session id inside Claude Code's `metadata.user_id` (JSON or the older `…_session_<uuid>`). */
-function userIdSession(userId: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(userId)
-    if (parsed && typeof parsed === 'object' && typeof (parsed as JsonObject).session_id === 'string') {
-      return (parsed as JsonObject).session_id as string
-    }
-  } catch {
-    // Not JSON: the older underscore-joined form.
-  }
-  return /session_([0-9a-z-]{4,})/i.exec(userId)?.[1]
+/** `type/subtype` plus a `charset` parameter, nothing else (boundaries and other params can carry ids). */
+export function redactContentType(value: string): string {
+  const [mime, ...params] = value.split(';')
+  const type = mime.trim().toLowerCase()
+  if (!/^[\w.+-]{1,64}\/[\w.+-]{1,64}$/.test(type)) return REDACTED
+  const charset = params.map((p) => p.trim().toLowerCase()).find((p) => /^charset="?[\w.:-]{1,32}"?$/.test(p))
+  return charset ? `${type}; ${charset}` : type
 }
 
-function redactHeaders(headers: JsonValue | undefined, sessions: Pseudonyms): JsonValue | undefined {
-  if (!Array.isArray(headers)) return headers
+/**
+ * A header's name and value. Names are kept for diagnostic, session and
+ * credential headers (the recorder already wrote `[removed]` for those);
+ * any other name could itself be sensitive, so it becomes `x-redacted-<n>`.
+ */
+function redactHeader(name: string, value: string, walk: Walk): [string, string] {
+  const lower = name.toLowerCase()
+  if (value === '[removed]') return [name, value]
+  if (SESSION_HEADERS.has(lower)) return [name, walk.sessions.get(value)]
+  if (lower === 'content-type') return [name, redactContentType(value)]
+  if (KEEP_HEADERS.has(lower)) return [name, value]
+  if (RATELIMIT_PREFIXES.some((p) => lower.startsWith(p)) && /^[a-z0-9-]{1,64}$/.test(lower)) {
+    return [name, RATELIMIT_VALUE.test(value) && !value.includes('@') ? value : REDACTED]
+  }
+  return [walk.headerNames.get(lower), REDACTED]
+}
+
+function redactHeaders(headers: JsonValue | undefined, walk: Walk): JsonValue {
+  if (!Array.isArray(headers)) return []
   return headers.map((pair) => {
-    if (!Array.isArray(pair) || typeof pair[0] !== 'string') return [REDACTED, REDACTED]
-    const name = pair[0].toLowerCase()
-    const value = typeof pair[1] === 'string' ? pair[1] : ''
-    if (value === '[removed]') return [pair[0], value]
-    if (SESSION_HEADERS.has(name)) return [pair[0], sessions.get(value)]
-    return [pair[0], keepHeader(name) ? value : REDACTED]
+    if (!Array.isArray(pair) || typeof pair[0] !== 'string') return [walk.headerNames.get(''), REDACTED]
+    return redactHeader(pair[0], typeof pair[1] === 'string' ? pair[1] : '', walk)
   })
 }
 
-/** Scheme, host and (for model calls) path; query values and other path segments replaced. */
+/** Model-path segments whose next segment is an account, project or deployment id. */
+const ID_AFTER = new Set(['projects', 'locations', 'deployments', 'tenants', 'orgs', 'organizations', 'accounts'])
+
+/**
+ * First path segments of non-model URLs worth keeping: common API words.
+ * A shape rule (short lowercase word) would also keep a word-like secret,
+ * so only these are kept.
+ */
+const KNOWN_FIRST_SEGMENTS = new Set(['mcp', 'api', 'v1', 'v2', 'v3', 'graphql', 'oauth', 'token', 'models', 'user', 'users', 'repos', 'search', 'auth', 'sse', 'messages', '.well-known'])
+
+function keepFirstSegment(segment: string): boolean {
+  return KNOWN_FIRST_SEGMENTS.has(segment)
+}
+
+/** A query parameter name worth keeping: a short identifier that came with a value. */
+const QUERY_NAME = /^[A-Za-z][\w-]{0,31}$/
+
+/**
+ * Scheme, host and path. Model paths keep their segments except ids after
+ * `projects`, `locations`, `deployments`, `tenants`, `orgs`,
+ * `organizations` and `accounts`; other paths keep at most a short first
+ * segment. Query values are always replaced; a name is kept only when it
+ * is a short identifier given with `=`.
+ */
 export function redactUrl(url: string, isModel: boolean): string {
   let u: URL
   try {
@@ -110,26 +149,48 @@ export function redactUrl(url: string, isModel: boolean): string {
     return REDACTED
   }
   const segments = u.pathname.split('/')
-  // ['', first, rest…]: keep the first segment of a non-model path, like `/repos` or `/mcp`.
-  const path = isModel ? u.pathname : segments.map((s, i) => (i <= 1 || s === '' ? s : REDACTED)).join('/')
-  const names = [...u.searchParams.keys()]
-  const query = names.length > 0 ? `?${names.map((n) => `${encodeURIComponent(n)}=${REDACTED}`).join('&')}` : ''
+  const path = segments
+    .map((s, i) => {
+      if (s === '' || i === 0) return s
+      if (isModel) return ID_AFTER.has(segments[i - 1].toLowerCase()) ? REDACTED : s
+      return i === 1 && keepFirstSegment(s) ? s : REDACTED
+    })
+    .join('/')
+  const raw = u.search.replace(/^\?/, '')
+  const query =
+    raw === ''
+      ? ''
+      : `?${raw
+          .split('&')
+          .map((token) => {
+            const eq = token.indexOf('=')
+            if (eq === -1) return REDACTED
+            let name: string
+            try {
+              name = decodeURIComponent(token.slice(0, eq).replace(/\+/g, ' '))
+            } catch {
+              return REDACTED
+            }
+            return QUERY_NAME.test(name) ? `${name}=${REDACTED}` : REDACTED
+          })
+          .join('&')}`
   return `${u.protocol}//${u.host}${path}${query}`
 }
 
-/** An error's class (the text before the first `:`, if it looks like one), never its detail. */
+/** An error's class (a short word phrase before `: `), never its detail, host or address. */
 export function redactError(error: string): string {
-  const colon = error.indexOf(':')
-  // `https://…` is a URL, not an error class.
-  if (colon > 0 && colon <= 40 && error[colon + 1] !== '/') {
-    const head = error.slice(0, colon)
-    if (/^[\w .-]+$/.test(head)) return `${head}: ${REDACTED}`
+  const at = error.indexOf(': ')
+  if (at > 0) {
+    const head = error.slice(0, at)
+    if (/^[A-Za-z][\w -]{0,39}$/.test(head)) return `${head}: ${REDACTED}`
   }
   return REDACTED
 }
 
-function redactHost(host: JsonValue | undefined): JsonValue | undefined {
-  return typeof host === 'string' && host.startsWith('machine:') ? `machine:${REDACTED}` : host
+/** Where the trace was recorded: only `local` is kept. */
+function redactHost(host: JsonValue | undefined): string {
+  if (host === 'local') return 'local'
+  return typeof host === 'string' && host.startsWith('machine:') ? `machine:${REDACTED}` : REDACTED
 }
 
 /* ---------- JSON by spec ---------- */
@@ -157,6 +218,7 @@ class BlobSpecs {
 
 interface Walk {
   sessions: Pseudonyms
+  headerNames: Pseudonyms
   /** Set while collecting blob specs; absent while writing. */
   blobs?: BlobSpecs
 }
@@ -188,9 +250,17 @@ function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
     return value.map((v) => redactValue(v, item, walk))
   }
   // An object.
+  if (typeof spec === 'object' && spec.kind === 'by-type') {
+    const type = typeof value.type === 'string' && Object.hasOwn(spec.cases, value.type) ? value.type : null
+    return redactValue(value, type ? spec.cases[type] : spec.otherwise, walk)
+  }
   if (typeof spec === 'object' && spec.kind === 'obj') {
     const out: JsonObject = {}
-    for (const [k, v] of Object.entries(value)) out[k] = redactValue(v, spec.fields[k] ?? spec.other ?? 'scalar', walk)
+    for (const [k, v] of Object.entries(value)) {
+      if (Object.hasOwn(spec.fields, k)) out[k] = redactValue(v, spec.fields[k], walk)
+      else if (spec.other !== undefined && spec.other !== 'opaque') out[k] = redactValue(v, spec.other, walk)
+      else opaqueEntry(out, k, v, walk)
+    }
     return out
   }
   if (spec === 'numbers') {
@@ -198,22 +268,30 @@ function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
     for (const [k, v] of Object.entries(value)) out[k] = redactValue(v, 'numbers', walk)
     return out
   }
-  // Inside an opaque value the keys are content too (file paths, user ids):
-  // each becomes a placeholder, numbered when two would collide.
   const out: JsonObject = {}
-  for (const [k, v] of Object.entries(value)) {
-    let key = placeholder(k)
-    for (let n = 2; key in out; n++) key = `${placeholder(k)}#${n}`
-    out[key] = redactValue(v, 'opaque', walk)
-  }
+  for (const [k, v] of Object.entries(value)) opaqueEntry(out, k, v, walk)
   return out
 }
 
-/** Claude Code's `metadata.user_id` keeps only a pseudonymous session id. */
+/**
+ * Inside an opaque value the keys are content too (file paths, user ids):
+ * each becomes a placeholder, numbered when two would collide.
+ */
+function opaqueEntry(out: JsonObject, k: string, v: JsonValue, walk: Walk) {
+  let key = placeholder(k)
+  for (let n = 2; Object.hasOwn(out, key); n++) key = `${placeholder(k)}#${n}`
+  out[key] = redactValue(v, 'opaque', walk)
+}
+
+/**
+ * Claude Code's `metadata.user_id` keeps only its session, pseudonymised
+ * with the same map as the session headers and written in a form
+ * `userIdSession` parses back, so grouping survives redaction.
+ */
 function redactUserId(value: JsonValue, walk: Walk): JsonValue {
   if (typeof value !== 'string') return redactValue(value, 'opaque', walk)
   const session = userIdSession(value)
-  return session ? JSON.stringify({ session_id: walk.sessions.get(session) }) : placeholder(value)
+  return session ? userIdFor(walk.sessions.get(session)) : placeholder(value)
 }
 
 /** Request bodies need `metadata.user_id` handled before the generic walk. */
@@ -329,10 +407,44 @@ function contentType(headers: JsonValue | undefined): string {
   return ''
 }
 
-function redactPart(part: JsonValue | undefined, bodySpec: (body: JsonValue) => Spec | 'request', vendor: Vendor | null, walk: Walk): JsonValue | undefined {
-  if (!isObject(part)) return part
-  const out: JsonObject = { ...part }
-  out.headers = redactHeaders(part.headers, walk.sessions) ?? []
+/* ---------- the envelope: every line rebuilt from an allowlist ---------- */
+
+const num = (v: JsonValue | undefined): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const iso = (v: JsonValue | undefined): string | undefined =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) ? v : undefined
+const OUTCOMES = new Set(['complete', 'error', 'dropped', 'timeout', 'aborted'])
+
+/** Copy the defined entries of `fields` into a fresh object; nothing else survives. */
+function only(fields: Record<string, JsonValue | undefined>): JsonObject {
+  const out: JsonObject = {}
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined) out[k] = v
+  return out
+}
+
+function redactBodyMeta(meta: JsonValue | undefined): JsonValue | undefined {
+  if (!isObject(meta)) return undefined
+  const type = typeof meta.content_type === 'string' ? meta.content_type : ''
+  return only({
+    content_type: type === '' ? '' : redactContentType(type),
+    size: num(meta.size) ?? 0,
+    sha256: typeof meta.sha256 === 'string' && /^[0-9a-f]{64}$/.test(meta.sha256) ? meta.sha256 : '',
+  })
+}
+
+/** SSE event ranges: three numbers each. */
+function eventRanges(v: JsonValue | undefined): [number, number, number][] | undefined {
+  if (!Array.isArray(v)) return undefined
+  return v.flatMap((e) => (Array.isArray(e) && e.length === 3 && e.every((n) => typeof n === 'number') ? [e as [number, number, number]] : []))
+}
+
+/** A request or response, rebuilt from the fields the reader uses. */
+function redactPart(part: JsonValue | undefined, bodySpec: (body: JsonValue) => Spec | 'request', vendor: Vendor | null, walk: Walk, isResponse: boolean): JsonObject | undefined {
+  if (!isObject(part)) return undefined
+  const out: JsonObject = {}
+  if (isResponse) out.status = num(part.status) ?? 0
+  out.headers = redactHeaders(part.headers, walk)
+  const meta = redactBodyMeta(part.body_meta)
+  if (meta !== undefined) out.body_meta = meta
   const body = part.body
   if (body === undefined) return out
   const type = contentType(part.headers)
@@ -341,11 +453,9 @@ function redactPart(part: JsonValue | undefined, bodySpec: (body: JsonValue) => 
     const spec = bodySpec(body)
     out.body = spec === 'request' ? redactRequestBody(body, vendor, walk) : redactValue(body, spec, walk)
   } else if (type.startsWith('text/event-stream')) {
-    const events = Array.isArray(part.events) ? (part.events as [number, number, number][]) : undefined
-    const redacted = redactSse(body, events, eventSpec, walk)
+    const redacted = redactSse(body, eventRanges(part.events), eventSpec, walk)
     out.body = redacted.body
     if (redacted.events) out.events = redacted.events
-    else delete out.events
   } else if (type.startsWith('application/x-ndjson')) {
     out.body = sseLines(body)
       .map(({ text, ending }) => (text.trim() === '' ? text : redactData(text, eventSpec, walk)) + ending)
@@ -356,20 +466,31 @@ function redactPart(part: JsonValue | undefined, bodySpec: (body: JsonValue) => 
   return out
 }
 
+/** An exchange line, rebuilt from the fields the reader uses. */
 function redactExchange(value: JsonObject, vendor: Vendor | null, walk: Walk): JsonObject {
-  const out: JsonObject = { ...value }
-  if (typeof value.url === 'string') out.url = redactUrl(value.url, vendor !== null)
-  if (typeof value.error === 'string') out.error = redactError(value.error)
-  const request = redactPart(value.request, () => 'request', vendor, walk)
-  const response = redactPart(value.response, (body) => replySpec(vendor, body), vendor, walk)
-  if (request !== undefined) out.request = request
-  if (response !== undefined) out.response = response
-  return out
+  const id = value.id
+  return only({
+    type: 'exchange',
+    // The writer's ids are counters; anything else is not kept.
+    id: typeof id === 'number' || (typeof id === 'string' && /^\d{1,20}$/.test(id)) ? id : '',
+    started_at: iso(value.started_at) ?? '',
+    method: typeof value.method === 'string' && /^[A-Z]{1,16}$/.test(value.method) ? value.method : REDACTED,
+    url: typeof value.url === 'string' ? redactUrl(value.url, vendor !== null) : REDACTED,
+    request: redactPart(value.request, () => 'request', vendor, walk, false) ?? { headers: [] },
+    response: redactPart(value.response, (body) => replySpec(vendor, body), vendor, walk, true),
+    headers_ms: num(value.headers_ms),
+    first_byte_ms: num(value.first_byte_ms),
+    duration_ms: num(value.duration_ms) ?? 0,
+    outcome: typeof value.outcome === 'string' && OUTCOMES.has(value.outcome) ? value.outcome : 'error',
+    error: typeof value.error === 'string' ? redactError(value.error) : undefined,
+  })
 }
 
 /* ---------- the whole trace ---------- */
 
-/** The redacted trace as JSONL text, one line per source line. */
+const newWalk = (blobs?: BlobSpecs): Walk => ({ sessions: new Pseudonyms('session-'), headerNames: new Pseudonyms('x-redacted-'), blobs })
+
+/** The redacted trace as JSONL text, one line per source line the reader kept. */
 export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): string {
   // Vendors come from the expanded exchanges; source lines hold blob references.
   const vendorAt = new Map<number, Vendor | null>()
@@ -381,7 +502,7 @@ export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): str
 
   // Pass 1: the spec each blob is used with, following references inside blobs.
   const blobs = new BlobSpecs()
-  const collect: Walk = { sessions: new Pseudonyms(), blobs }
+  const collect = newWalk(blobs)
   for (const { line, value } of trace.source) {
     if (value.type === 'exchange') redactExchange(value, vendorAt.get(line) ?? null, collect)
   }
@@ -390,25 +511,28 @@ export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): str
     if (raw !== undefined) redactValue(raw, blobs.specs.get(hash)!, collect)
   }
 
-  // Pass 2: write. Pseudonyms are numbered in exchange order.
-  const sessions = new Pseudonyms()
-  const write: Walk = { sessions }
-  const exchanges = new Map<number, JsonObject>()
-  for (const { line, value } of trace.source) {
-    if (value.type === 'exchange') exchanges.set(line, redactExchange(value, vendorAt.get(line) ?? null, write))
-  }
+  // Pass 2: write. Pseudonyms are numbered in file order.
+  const write = newWalk()
   const lines = trace.source.map(({ line, value }: SourceLine): JsonObject => {
     switch (value.type) {
-      case 'header': {
-        const host = redactHost(value.host)
-        return { ...value, ...(host !== undefined ? { host } : {}), redacted: true }
-      }
+      case 'header':
+        return {
+          type: 'header',
+          // The reader only accepted this file because these matched.
+          format: TRACE_FORMAT,
+          version: TRACE_VERSION,
+          started_at: iso(value.started_at) ?? '',
+          forge_version: typeof value.forge_version === 'string' && /^[\w.+-]{1,32}$/.test(value.forge_version) ? value.forge_version : REDACTED,
+          host: redactHost(value.host),
+          redacted: true,
+        }
       case 'blob':
-        return { ...value, value: redactValue(value.value, blobs.specs.get(String(value.hash)) ?? 'opaque', write) }
+        return { type: 'blob', hash: String(value.hash), value: redactValue(value.value, blobs.specs.get(String(value.hash)) ?? 'opaque', write) }
       case 'exchange':
-        return exchanges.get(line)!
+        return redactExchange(value, vendorAt.get(line) ?? null, write)
       default:
-        return value
+        // The footer.
+        return { type: 'footer', stopped_at: iso(value.stopped_at) ?? '', exchanges: num(value.exchanges) ?? 0 }
     }
   })
   return lines.map((l) => JSON.stringify(l)).join('\n') + '\n'
@@ -423,8 +547,9 @@ export function redactedFileName(fileName: string): string {
 export const KEPT_SUMMARY = [
   'The shape of every exchange: method, status, outcome, timings, sizes, and the JSON keys of each body.',
   'Model-call structure: roles, block and event types, models, tool names, tool-call ids, stop reasons and token usage.',
-  'Scheme, host and path of model endpoints; for other calls only the host and the first path segment. Query parameter names, not values.',
-  'Diagnostic headers: content-type and -encoding, content-length, accept, anthropic-version and -beta, rate-limit headers, retry-after, cache-control, date, server, vary, MCP method and protocol, request ids.',
+  'Scheme, host and path of model endpoints, with project, location, deployment, tenant, organization and account ids replaced; for other calls only the host and a common first path segment (mcp, api, repos, …). Short query parameter names, not values.',
+  'Diagnostic headers: content-type (MIME type and charset only) and -encoding, content-length, accept, anthropic-version and -beta, rate-limit counts, retry-after, cache-control, date, server, vary, MCP method and protocol, request ids. Other header names become x-redacted-1, …',
   'Session ids, replaced by stable pseudonyms (session-1, …) so exchanges still group into conversations.',
-  'Error classes (the text before the first colon), not their messages.',
+  'Error classes (a short phrase before ": "), not their messages, hosts or addresses.',
+  'Whether the trace came from this machine (local) or a cloud machine, not which one.',
 ]

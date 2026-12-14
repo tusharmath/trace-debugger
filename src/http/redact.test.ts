@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { groupExchanges } from './group'
 import { readTrace } from './reader'
-import { placeholder, redactedFileName, redactError, redactTrace, redactUrl } from './redact'
+import { placeholder, redactContentType, redactedFileName, redactError, redactTrace, redactUrl } from './redact'
 import { sseEvents } from './sse'
 import { fixture, fixtureText } from './testing'
 import { detectVendor, modelCall } from './vendors'
 import { utf8Length } from './utf8'
+import { userIdSession } from './session'
 
 const bytes = (s: string) => new TextEncoder().encode(s).length
 
 /** Every distinct `LEAK_<n>_<where>` marker in a text. */
 function markers(text: string): string[] {
-  return [...new Set(text.match(/LEAK_\d+_[a-z0-9]+/g) ?? [])].sort()
+  return [...new Set((text.match(/leak_\d+_[a-z0-9]+/gi) ?? []).map((m) => m.toUpperCase()))].sort()
 }
 
 describe('placeholder', () => {
@@ -36,7 +37,7 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
   const redacted = readTrace(text, 'leaks.jsonl')
 
   it('has markers in every risky position to begin with', () => {
-    expect(markers(fixtureText('leaks.jsonl')).length).toBeGreaterThan(90)
+    expect(markers(fixtureText('leaks.jsonl')).length).toBeGreaterThan(130)
   })
 
   it('removes every marker', () => {
@@ -67,12 +68,61 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
     expect(call.sessionKey).toBe('x-claude-code-session-id:session-1')
   })
 
-  it('keeps diagnostic headers and header names; replaces other values', () => {
+  it('keeps diagnostic header names and values only; other names are numbered (M3)', () => {
     const headers = redacted.exchanges[0].response!.headers
-    expect(headers).toContainEqual(['content-type', 'text/event-stream'])
+    expect(headers).toContainEqual(['content-type', 'text/event-stream; charset=utf-8'])
     expect(headers).toContainEqual(['anthropic-ratelimit-requests-remaining', '42'])
-    expect(headers).toContainEqual(['chatgpt-account-id', '[redacted]'])
     expect(headers).toContainEqual(['set-cookie', '[removed]'])
+    // A rate-limit header holding an email, and a name that only contains "ratelimit".
+    expect(headers).toContainEqual(['x-ratelimit-owner', '[redacted]'])
+    const names = headers.map(([n]) => n)
+    expect(names).not.toContain('chatgpt-account-id')
+    expect(names).not.toContain('x-my-ratelimit-thing')
+    for (const n of names) expect(n).toMatch(/^(content-type|set-cookie|x-ratelimit-owner|anthropic-ratelimit-[a-z-]+|x-redacted-\d+)$/)
+    // The same unknown name gets the same number across exchanges (x-custom-auth, referer, user-agent).
+    const req = (i: number) => redacted.exchanges[i].request.headers.map(([n]) => n)
+    expect(req(0).slice(3, 6)).toEqual(req(7).slice(3, 6))
+    expect(req(0)[7]).not.toBe(req(7)[7])
+    expect(req(0)).toContain('x-claude-code-session-id')
+    expect(req(0)).toContain('authorization')
+  })
+
+  it('drops unknown envelope fields on every line type (M1)', () => {
+    const allowed: Record<string, string[]> = {
+      header: ['type', 'format', 'version', 'started_at', 'forge_version', 'host', 'redacted'],
+      blob: ['type', 'hash', 'value'],
+      exchange: ['type', 'id', 'started_at', 'method', 'url', 'request', 'response', 'headers_ms', 'first_byte_ms', 'duration_ms', 'outcome', 'error'],
+      footer: ['type', 'stopped_at', 'exchanges'],
+    }
+    for (const raw of text.trim().split('\n')) {
+      const line = JSON.parse(raw) as Record<string, unknown>
+      for (const k of Object.keys(line)) expect(allowed[line.type as string]).toContain(k)
+      if (line.type !== 'exchange') continue
+      for (const part of [line.request, line.response] as (Record<string, unknown> | undefined)[]) {
+        if (!part) continue
+        for (const k of Object.keys(part)) expect(['status', 'headers', 'body', 'body_meta', 'events']).toContain(k)
+        const meta = part.body_meta as Record<string, unknown> | undefined
+        if (meta) expect(Object.keys(meta).sort()).toEqual(['content_type', 'sha256', 'size'])
+      }
+    }
+    expect(redacted.exchanges[8].response!.body_meta!.content_type).toBe('image/png')
+    expect(redacted.exchanges[8].response!.headers).toContainEqual(['content-type', 'image/png'])
+  })
+
+  it('redacts ids in model URLs, valueless query tokens and secret first segments (M2)', () => {
+    expect(redacted.exchanges[8].url).toBe(
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=[redacted]&[redacted]',
+    )
+    expect(redacted.exchanges[9].url).toBe('https://contoso.openai.azure.com/openai/deployments/[redacted]/chat/completions?api-version=[redacted]')
+    expect(redacted.exchanges[10].url).toBe('https://llm.gateway.dev/tenants/[redacted]/orgs/[redacted]/v1/chat/completions')
+    expect(redacted.exchanges[11].url).toBe('https://files.example.com/[redacted]?[redacted]')
+    expect(redacted.exchanges[12].url).toBe('https://files.example.com/[redacted]/[redacted]')
+  })
+
+  it('keeps no host, port or address from errors (M5)', () => {
+    expect(redacted.exchanges[8].error).toBe('error trying to connect: [redacted]')
+    expect(redacted.exchanges[9].error).toBe('[redacted]')
+    expect(redacted.exchanges[10].error).toBe('connect error: [redacted]')
   })
 
   it('redacts the URL query, non-model paths, the machine id and errors', () => {
@@ -141,16 +191,98 @@ describe('pieces', () => {
     expect(redactUrl('https://h.dev/v1/models/x:streamGenerateContent?alt=sse&key=K', true)).toBe('https://h.dev/v1/models/x:streamGenerateContent?alt=[redacted]&key=[redacted]')
     expect(redactUrl('https://api.github.com/repos/o/r/pulls', false)).toBe('https://api.github.com/repos/[redacted]/[redacted]/[redacted]')
     expect(redactUrl('not a url', false)).toBe('[redacted]')
+    expect(redactUrl('https://api.github.com/repos', false)).toBe('https://api.github.com/repos')
+    expect(redactUrl('https://h.dev/abcdef1234567', false)).toBe('https://h.dev/[redacted]')
+    expect(redactUrl('https://h.dev/hunter', false)).toBe('https://h.dev/[redacted]')
+    expect(redactUrl('https://h.dev/v1/x?a%20b=1&ok=2&=3', true)).toBe('https://h.dev/v1/x?[redacted]&ok=[redacted]&[redacted]')
   })
 
   it('redactError keeps only a short error class', () => {
     expect(redactError('upstream timed out')).toBe('[redacted]')
     expect(redactError('error sending request: /Users/me/secret')).toBe('error sending request: [redacted]')
     expect(redactError('https://host/path: oops')).toBe('[redacted]')
+    expect(redactError('api.example.com:443: refused')).toBe('[redacted]')
+    expect(redactError('10.0.0.1:443')).toBe('[redacted]')
+    expect(redactError('dns error: failed to lookup')).toBe('dns error: [redacted]')
+  })
+
+  it('redactContentType keeps the MIME type and charset only', () => {
+    expect(redactContentType('Text/Event-Stream; Charset=UTF-8; boundary=abc')).toBe('text/event-stream; charset=utf-8')
+    expect(redactContentType('multipart/form-data; boundary=secret')).toBe('multipart/form-data')
+    expect(redactContentType('secret stuff')).toBe('[redacted]')
   })
 
   it('names the copy', () => {
     expect(redactedFileName('20261214T060000.000Z-42.jsonl')).toBe('20261214T060000.000Z-42.redacted.jsonl')
     expect(redactedFileName('trace')).toBe('trace.redacted')
+  })
+})
+
+describe('metadata.user_id sessions (M4)', () => {
+  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const anthropic = (id: string, userId: string, text: string) =>
+    JSON.stringify({
+      type: 'exchange', id, started_at: `2026-12-14T06:00:0${id}.000Z`, method: 'POST', url: 'https://api.anthropic.com/v1/messages',
+      request: { headers: [['content-type', 'application/json']], body: { model: 'm', max_tokens: 5, metadata: { user_id: userId }, messages: [{ role: 'user', content: text }] } },
+      duration_ms: 1, outcome: 'complete',
+    })
+  const uuid = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
+
+  for (const [form, make] of [
+    ['JSON', (n: number) => JSON.stringify({ device_id: 'LEAK_DEVICE', account_uuid: 'LEAK_ACCOUNT', session_id: uuid(n) })],
+    ['underscore', (n: number) => `user_LEAKHASH_account_LEAKACCOUNT_session_${uuid(n)}`],
+  ] as const) {
+    it(`keeps calls grouped only by user_id in one group after redaction (${form} form)`, () => {
+      // Different first messages: only the session can group calls 1 and 3.
+      const lines = [HEADER, anthropic('1', make(1), 'first'), anthropic('2', make(2), 'other'), anthropic('3', make(1), 'third')]
+      const original = readTrace(lines.join('\n') + '\n', 'u')
+      const redactedText = redactTrace(original)
+      expect(redactedText).not.toMatch(/LEAK|aaaa-bbbb/)
+      const redacted = readTrace(redactedText, 'u')
+      const shape = (t: typeof original) => groupExchanges(t.exchanges).groups.map((g) => [g.label, g.exchanges.map((a) => a.exchange.index)])
+      expect(shape(original).map(([, x]) => x)).toEqual([[0, 2], [1]])
+      expect(shape(redacted)).toEqual([
+        ['x-claude-code-session-id:session-1', [0, 2]],
+        ['x-claude-code-session-id:session-2', [1]],
+      ])
+      // Redacting the redacted file is stable.
+      expect(redactTrace(redacted)).toBe(redactedText)
+    })
+  }
+
+  it('parses every form, including its own pseudonyms', () => {
+    expect(userIdSession(JSON.stringify({ session_id: 'session-3' }))).toBe('session-3')
+    expect(userIdSession('user_ab_account_cd_session_1234-5678')).toBe('1234-5678')
+    expect(userIdSession('nothing here')).toBeUndefined()
+    expect(userIdSession('{"session_id":1}')).toBeUndefined()
+  })
+})
+
+describe('schema details', () => {
+  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const one = (body: object) =>
+    readTrace(
+      `${HEADER}\n${JSON.stringify({ type: 'exchange', id: '1', started_at: '2026-12-14T06:00:01.000Z', method: 'POST', url: 'https://api.anthropic.com/v1/messages', request: { headers: [['content-type', 'application/json']], body }, duration_ms: 1, outcome: 'complete' })}\n`,
+      'x',
+    )
+  const redactedBody = (body: object) => readTrace(redactTrace(one(body)), 'x').exchanges[0].request.body as Record<string, unknown>
+
+  it('keeps id and name only on tool blocks', () => {
+    const body = redactedBody({
+      model: 'm',
+      max_tokens: 64,
+      messages: [{ role: 'assistant', content: [{ type: 'text', text: 't', id: 'LEAKID1', name: 'LEAKNAME1' }, { type: 'tool_use', id: 'toolu_1', name: 'read', input: {} }] }],
+    })
+    const blocks = (body.messages as { content: Record<string, unknown>[] }[])[0].content
+    // On a text block id and name are unknown keys: opaque, names included.
+    expect(blocks[0]).toEqual({ type: 'text', text: 'x', xx: 'xxxxxxx', xxxx: 'xxxxxxxxx' })
+    expect(blocks[1]).toMatchObject({ id: 'toolu_1', name: 'read' })
+    expect(body.max_tokens).toBe(64)
+  })
+
+  it('treats unknown keys on a known object as opaque: key replaced, numbers zeroed', () => {
+    const body = redactedBody({ model: 'm', messages: [], LEAKKEY: { n: 42, s: 'LEAKVAL' } })
+    expect(JSON.stringify(body)).not.toMatch(/LEAK|42/)
+    expect(body.xxxxxxx).toEqual({ x: 0, 'x#2': 'xxxxxxx' })
   })
 })

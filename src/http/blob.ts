@@ -49,10 +49,6 @@ export class BlobStore {
     return this.raw.size
   }
 
-  has(hash: string): boolean {
-    return this.raw.has(hash)
-  }
-
   /** Record a `blob` line. A repeated hash keeps the first value. */
   define(hash: string, value: JsonValue): void {
     if (!this.raw.has(hash)) this.raw.set(hash, value)

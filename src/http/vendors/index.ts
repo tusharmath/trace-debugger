@@ -7,6 +7,7 @@
 import type { JsonObject } from '@/types/trace'
 import type { Exchange } from '../format'
 import { header, isJsonObject, parseUrl } from '../exchange'
+import { userIdSession } from '../session'
 import { sseEvents } from '../sse'
 import { anthropicReply, anthropicRequest } from './anthropic'
 import { geminiReply, geminiRequest } from './gemini'
@@ -27,10 +28,13 @@ function byPath(host: string, path: string): Vendor | null {
   return null
 }
 
+/** Roles a chat-style `messages` array holds; anything else is not a model request. */
+const CHAT_ROLES = new Set(['user', 'assistant', 'system', 'developer', 'tool'])
+
 function byShape(body: JsonObject): Vendor | null {
   if (Array.isArray(body.contents)) return 'gemini'
   if ('input' in body && ('model' in body || 'instructions' in body)) return 'openai-responses'
-  if (Array.isArray(body.messages)) {
+  if (Array.isArray(body.messages) && body.messages.length > 0 && body.messages.every((m) => isJsonObject(m) && typeof m.role === 'string' && CHAT_ROLES.has(m.role))) {
     // Anthropic keeps the system prompt outside the messages and requires
     // max_tokens; it also has typed content blocks such as tool_use.
     if ('system' in body || 'anthropic_version' in body) return 'anthropic'
@@ -66,8 +70,8 @@ function sessionKey(exchange: Exchange): string | undefined {
     if (typeof body.prompt_cache_key === 'string') return `prompt_cache_key:${body.prompt_cache_key}`
     const meta = body.metadata
     if (isJsonObject(meta) && typeof meta.user_id === 'string') {
-      // Claude Code puts the session at the end of metadata.user_id.
-      const session = /session_([0-9a-f-]{8,})/i.exec(meta.user_id)?.[1]
+      // Claude Code carries its session in metadata.user_id.
+      const session = userIdSession(meta.user_id)
       if (session) return `x-claude-code-session-id:${session}`
     }
   }

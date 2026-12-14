@@ -3,8 +3,9 @@
  *
  * A spec says what to keep at one position. Redaction defaults to removing:
  * any key not named in an object spec falls to that spec's `other`, which
- * is `scalar` unless set (numbers and booleans kept, strings replaced,
- * nested values opaque). Tool inputs, tool results, schemas and metadata
+ * is `opaque` unless set (the key name replaced too, numbers zeroed).
+ * Request parameters worth seeing (`max_tokens`, `temperature`, `stream`)
+ * are listed as `scalar` (numbers and booleans kept, strings replaced). Tool inputs, tool results, schemas and metadata
  * are `opaque`: every string and key replaced, numbers zeroed, only
  * `$blob` references kept.
  */
@@ -24,11 +25,19 @@ export type Spec =
   | 'opaque'
   | ObjSpec
   | ItemsSpec
+  | ByTypeSpec
 
 interface ObjSpec {
   kind: 'obj'
   fields: Record<string, Spec>
   other?: Spec
+}
+
+/** An object whose spec depends on its `type` field. */
+interface ByTypeSpec {
+  kind: 'by-type'
+  cases: Record<string, ObjSpec>
+  otherwise: ObjSpec
 }
 
 interface ItemsSpec {
@@ -37,6 +46,23 @@ interface ItemsSpec {
 }
 
 const obj = (fields: Record<string, Spec>, other?: Spec): ObjSpec => ({ kind: 'obj', fields, other })
+
+/** Request parameters every vendor may send; their numbers and booleans explain a call. */
+const PARAMS: Record<string, Spec> = {
+  stream: 'scalar',
+  max_tokens: 'scalar',
+  max_output_tokens: 'scalar',
+  max_completion_tokens: 'scalar',
+  temperature: 'scalar',
+  top_p: 'scalar',
+  top_k: 'scalar',
+  n: 'scalar',
+  seed: 'scalar',
+  store: 'scalar',
+  parallel_tool_calls: 'scalar',
+  presence_penalty: 'scalar',
+  frequency_penalty: 'scalar',
+}
 const items = (item: Spec): ItemsSpec => ({ kind: 'items', item })
 
 /** Error objects: the class is kept, the message is not. */
@@ -48,16 +74,14 @@ const cacheControl = obj({ type: 'enum', ttl: 'enum' })
 const mediaSource = obj({ type: 'enum', media_type: 'keep', data: 'scalar', url: 'scalar' })
 
 /** A block inside a tool_result: only its kind survives. */
-const toolResultBlock = obj({ type: 'keep', text: 'scalar', source: mediaSource, cache_control: cacheControl }, 'opaque')
+const toolResultBlock = obj({ type: 'keep', text: 'scalar', source: mediaSource, cache_control: cacheControl })
 
-const anthropicBlock = obj({
+const blockFields: Record<string, Spec> = {
   type: 'keep',
   text: 'scalar',
   thinking: 'scalar',
   signature: 'scalar',
   data: 'scalar',
-  id: 'keep',
-  name: 'keep',
   input: 'opaque',
   tool_use_id: 'keep',
   content: items(toolResultBlock),
@@ -65,12 +89,18 @@ const anthropicBlock = obj({
   source: mediaSource,
   cache_control: cacheControl,
   citations: 'opaque',
-})
+}
+
+/** Blocks that carry a tool name and call id; on any other block `id`/`name` are content. */
+export const ANTHROPIC_TOOL_BLOCKS = new Set(['tool_use', 'server_tool_use', 'mcp_tool_use'])
+
+const anthropicBlock: Spec = {
+  kind: 'by-type',
+  cases: Object.fromEntries([...ANTHROPIC_TOOL_BLOCKS].map((t) => [t, obj({ ...blockFields, id: 'keep', name: 'keep' })])),
+  otherwise: obj(blockFields),
+}
 
 const anthropicMessage = obj({ role: 'keep', content: items(anthropicBlock) })
-
-/** `metadata.user_id`: handled specially, it carries the Claude Code session. */
-const ANTHROPIC_USER_ID: Spec = 'session'
 
 const anthropicReply = obj({
   id: 'keep',
@@ -86,13 +116,14 @@ const anthropicReply = obj({
 
 const ANTHROPIC = {
   request: obj({
+    ...PARAMS,
     model: 'keep',
     system: items(anthropicBlock),
     messages: items(anthropicMessage),
     tools: items(obj({ name: 'keep', type: 'keep', description: 'scalar', input_schema: 'opaque', cache_control: cacheControl })),
     tool_choice: obj({ type: 'enum', name: 'keep', disable_parallel_tool_use: 'scalar' }),
     thinking: obj({ type: 'enum', budget_tokens: 'scalar' }),
-    metadata: obj({ user_id: ANTHROPIC_USER_ID }, 'opaque'),
+    metadata: obj({ user_id: 'scalar' }),
     stop_sequences: 'opaque',
     service_tier: 'enum',
     context_management: 'opaque',
@@ -120,7 +151,7 @@ const ANTHROPIC = {
 
 /* ---------- OpenAI Chat Completions ---------- */
 
-const chatPart = obj({ type: 'keep', text: 'scalar', image_url: obj({ url: 'scalar', detail: 'enum' }), input_audio: 'opaque', file: 'opaque' }, 'opaque')
+const chatPart = obj({ type: 'keep', text: 'scalar', image_url: obj({ url: 'scalar', detail: 'enum' }), input_audio: 'opaque', file: 'opaque' })
 const chatToolCall = obj({ id: 'keep', type: 'keep', index: 'scalar', function: obj({ name: 'keep', arguments: 'scalar' }) })
 const chatMessage = obj({
   role: 'keep',
@@ -148,13 +179,15 @@ const chatReply = obj({
 
 const OPENAI_CHAT = {
   request: obj({
+    ...PARAMS,
     model: 'keep',
     messages: items(chatMessage),
     tools: items(obj({ type: 'keep', function: obj({ name: 'keep', description: 'scalar', parameters: 'opaque', strict: 'scalar' }) })),
     tool_choice: obj({ type: 'enum', function: obj({ name: 'keep' }) }),
     reasoning_effort: 'enum',
     reasoning: obj({ effort: 'enum', enabled: 'scalar', max_tokens: 'scalar' }),
-    response_format: obj({ type: 'enum' }, 'opaque'),
+    thinking: obj({ type: 'enum', budget_tokens: 'scalar' }),
+    response_format: obj({ type: 'enum' }),
     stream_options: obj({ include_usage: 'scalar' }),
     prompt_cache_key: 'session',
     service_tier: 'enum',
@@ -165,7 +198,7 @@ const OPENAI_CHAT = {
 
 /* ---------- OpenAI Responses ---------- */
 
-const responsesPart = obj({ type: 'keep', text: 'scalar', annotations: 'opaque', image_url: 'scalar', file_id: 'scalar', detail: 'enum', logprobs: 'opaque' }, 'opaque')
+const responsesPart = obj({ type: 'keep', text: 'scalar', annotations: 'opaque', image_url: 'scalar', file_id: 'scalar', detail: 'enum', logprobs: 'opaque' })
 const responsesItem = obj({
   type: 'keep',
   role: 'keep',
@@ -183,6 +216,7 @@ const responsesItem = obj({
 })
 const responsesTool = obj({ type: 'keep', name: 'keep', description: 'scalar', parameters: 'opaque', format: 'opaque', strict: 'scalar' })
 const responsesFields: Record<string, Spec> = {
+  ...PARAMS,
   id: 'keep',
   object: 'keep',
   model: 'keep',
@@ -193,7 +227,7 @@ const responsesFields: Record<string, Spec> = {
   tools: items(responsesTool),
   tool_choice: obj({ type: 'enum', name: 'keep' }),
   reasoning: obj({ effort: 'enum', summary: 'enum' }),
-  text: obj({ format: obj({ type: 'enum' }, 'opaque'), verbosity: 'enum' }),
+  text: obj({ format: obj({ type: 'enum' }), verbosity: 'enum' }),
   include: items('enum'),
   prompt_cache_key: 'session',
   service_tier: 'enum',
@@ -271,12 +305,12 @@ const GEMINI = {
     systemInstruction: geminiContent,
     system_instruction: geminiContent,
     tools: items(
-      obj({ functionDeclarations: items(geminiDeclaration), function_declarations: items(geminiDeclaration) }, 'opaque'),
+      obj({ functionDeclarations: items(geminiDeclaration), function_declarations: items(geminiDeclaration) }),
     ),
     toolConfig: obj({ functionCallingConfig: obj({ mode: 'enum', allowedFunctionNames: items('keep') }) }),
     tool_config: obj({ function_calling_config: obj({ mode: 'enum', allowed_function_names: items('keep') }) }),
-    generationConfig: obj({ thinkingConfig: obj({}, 'scalar'), responseMimeType: 'enum', responseSchema: 'opaque', responseJsonSchema: 'opaque' }),
-    generation_config: obj({ thinking_config: obj({}, 'scalar'), response_mime_type: 'enum', response_schema: 'opaque' }),
+    generationConfig: obj({ temperature: 'scalar', topP: 'scalar', topK: 'scalar', maxOutputTokens: 'scalar', candidateCount: 'scalar', thinkingConfig: obj({}, 'scalar'), responseMimeType: 'enum', responseSchema: 'opaque', responseJsonSchema: 'opaque' }),
+    generation_config: obj({ temperature: 'scalar', top_p: 'scalar', top_k: 'scalar', max_output_tokens: 'scalar', thinking_config: obj({}, 'scalar'), response_mime_type: 'enum', response_schema: 'opaque' }),
     safetySettings: items(obj({ category: 'enum', threshold: 'enum' })),
     cachedContent: 'scalar',
   }),

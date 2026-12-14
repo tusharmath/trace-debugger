@@ -1,4 +1,4 @@
-/** Filtering the exchange list. */
+/** Filtering the exchange list by text, host, vendor, outcome and conversation; results keep start order. */
 
 import { parseUrl } from './exchange'
 import type { AnalysedExchange, Grouping } from './group'

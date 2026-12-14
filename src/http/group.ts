@@ -46,17 +46,21 @@ function isPrefix(prefix: string[], of: string[]): boolean {
   return prefix.every((s, i) => s === of[i])
 }
 
+function cmp<T>(a: T, b: T): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 /** The writer numbers exchanges as they start; compare ids numerically when they are numbers. */
 function compareIds(a: string, b: string): number {
   const x = Number(a)
   const y = Number(b)
-  if (a !== '' && b !== '' && Number.isFinite(x) && Number.isFinite(y)) return x - y
-  return a.localeCompare(b)
+  if (a !== '' && b !== '' && Number.isFinite(x) && Number.isFinite(y)) return cmp(x, y)
+  return cmp(a, b)
 }
 
-/** Start order: `started_at`, then the id, then the position in the file. */
+/** Start order: `started_at` (ISO, so plain string order), then the id, then the position in the file. */
 export function compareExchanges(a: Exchange, b: Exchange): number {
-  return a.started_at.localeCompare(b.started_at) || compareIds(a.id, b.id) || a.index - b.index
+  return cmp(a.started_at, b.started_at) || compareIds(a.id, b.id) || cmp(a.index, b.index)
 }
 
 export function groupExchanges(exchanges: Exchange[]): Grouping {

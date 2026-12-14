@@ -190,6 +190,8 @@ export function errorNote(body: JsonValue | undefined): string | null {
     return kind ? `${kind}: ${message}` : message || 'error'
   }
   if (body.type === 'error' && str(body.message)) return str(body.message)!
+  // FastAPI-style `{"detail": "…"}` (the ChatGPT Codex backend answers this way).
+  if (str(body.detail)) return str(body.detail)!
   return null
 }
 

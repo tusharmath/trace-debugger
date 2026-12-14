@@ -243,6 +243,20 @@ describe('Gemini details', () => {
 })
 
 describe('non-model endpoints', () => {
+  it('a messages array needs chat roles to count as a model call', () => {
+    const base = fixture('openai-chat.jsonl').exchanges[1]
+    const at = (body: object) => ({ ...base, url: 'https://svc.example.com/rpc', request: { ...base.request, body: body as never } })
+    expect(detectVendor(at({ messages: [{ role: 'user', content: 'x' }] }))).toBe('openai-chat')
+    expect(detectVendor(at({ messages: [{ id: 1, text: 'chat log' }] }))).toBeNull()
+    expect(detectVendor(at({ messages: [] }))).toBeNull()
+  })
+
+  it('reads a bare {detail} error', () => {
+    const base = fixture('openai-responses.jsonl').exchanges[0]
+    const call = modelCall({ ...base, response: { status: 400, headers: [['content-type', 'application/json']], body: { detail: 'model not supported' } } })!
+    expect(call.replyNote).toBe('model not supported')
+  })
+
   it('embeddings, moderations and token counts are not model calls', () => {
     const base = fixture('openai-chat.jsonl').exchanges[1]
     for (const path of ['/v1/embeddings', '/v1/moderations', '/v1/messages/count_tokens']) {
