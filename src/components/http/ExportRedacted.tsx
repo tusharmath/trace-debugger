@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ShieldCheck, X } from 'lucide-react'
 import type { TraceFile } from '@/http/format'
-import { redactedFileName, redactTrace } from '@/http/redact'
+import { KEPT_SUMMARY, redactedFileName, redactTrace } from '@/http/redact'
 
 function download(name: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/x-ndjson' }))
@@ -35,11 +35,18 @@ export function ExportRedacted({ trace }: { trace: TraceFile }) {
             </div>
             <div className="space-y-2 text-xs">
               <p>
-                The copy replaces message text, system prompts, tool inputs and tool outputs, and the bodies of non-model calls, with placeholders of the same length. It keeps the structure: roles, models, tool names, URLs, headers, status codes, timings and sizes.
+                The copy replaces message text, system prompts, tool definitions, tool inputs and outputs, the bodies of non-model calls, error messages, query values, header values and the machine id. Replacements are <code className="font-mono">x</code>s of the same length, so sizes still line up.
               </p>
-              <p>Credential headers, URL parameters and token fields were already removed by Forge when it recorded the trace.</p>
+              <div>
+                <div className="mb-0.5 font-semibold">Kept</div>
+                <ul className="list-disc space-y-0.5 pl-4">
+                  {KEPT_SUMMARY.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
               <p className="border border-amber-300 bg-amber-50/60 px-2 py-1 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                Check the file before sharing it. URLs, file names in tool names, header values and error messages are kept and can still say more than you intend.
+                Check the file before sharing it. Host names, endpoint paths, model and tool names, and anything a provider puts in a kept field can still say more than you intend.
               </p>
             </div>
             <div className="mt-3 flex justify-end gap-2">
