@@ -138,15 +138,82 @@ function TextBlocks({ blocks, total }: { blocks: { index: number; text: string }
   )
 }
 
+function Prose({ text }: { text: string }) {
+  return looksLikeMarkdown(text) ? <Markdown text={text} /> : <PlainText text={text} />
+}
+
+function SectionTitle({ title, text }: { title: string; text?: string }) {
+  return (
+    <div className="mb-1 mt-3 flex items-center gap-1 first:mt-0">
+      <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+        {title}
+      </span>
+      {text !== undefined && (
+        <>
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+            {text.length.toLocaleString()} chars
+          </span>
+          <CopyButton text={text} label={`Copy ${title.toLowerCase()}`} />
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A message that mixes text with thinking or tool calls, split into what the
+ * model said, what it thought and what it called. The JSON tree of the same
+ * blocks buries the text between signatures and tool inputs.
+ */
+function MessageSections({ message, thinking }: { message: TraceMessage; thinking: string[] }) {
+  const { contentText, toolCalls } = message
+  const hasText = contentText.trim().length > 0
+  return (
+    <div>
+      <SectionTitle title="Text" text={hasText ? contentText : undefined} />
+      {hasText ? (
+        <Prose text={contentText} />
+      ) : (
+        <div className="border border-border px-2 py-2 text-xs text-muted-foreground">
+          No text in this message.
+        </div>
+      )}
+      {thinking.map((text, i) => (
+        <div key={i}>
+          <SectionTitle
+            title={thinking.length > 1 ? `Thinking ${i + 1} / ${thinking.length}` : 'Thinking'}
+            text={text}
+          />
+          <Prose text={text} />
+        </div>
+      ))}
+      {toolCalls.length > 0 && (
+        <>
+          <SectionTitle title={`Tool calls (${toolCalls.length})`} />
+          <div className="border border-border">
+            {toolCalls.map((tc, i) => (
+              <ToolCallRow key={i} call={tc} index={i} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function ContentView({ message }: { message: TraceMessage }) {
   const { content, contentText } = message
-  const [mode, setMode] = useState<'auto' | 'structured' | 'raw'>('auto')
+  const [selectedMode, setMode] = useState<'auto' | 'structured' | 'raw'>('auto')
 
-  if (content === undefined && !contentText) {
+  const isStructured = content !== null && typeof content === 'object'
+  const thinking = message.events
+    .filter((e) => e.kind === 'reasoning' && !!e.detail && e.detail.trim().length > 0)
+    .map((e) => e.detail!)
+
+  if (content === undefined && !contentText && thinking.length === 0 && message.toolCalls.length === 0) {
     return <div className="py-3 text-xs text-muted-foreground">No content.</div>
   }
 
-  const isStructured = content !== null && typeof content === 'object'
   // Structured content that carries nothing but text blocks is better shown as
   // prose — the JSON tree just escapes the newlines and hides the markdown.
   const textOnly =
@@ -155,12 +222,23 @@ function ContentView({ message }: { message: TraceMessage }) {
     content.length > 0 &&
     content.every((b) => isTextBlock(b)) &&
     contentText.length > 0
+  // Thinking and tool calls sit next to the text, so the message is shown in
+  // sections. Tool-result messages carry no prose of their own and stay as is.
+  const sectioned =
+    message.role !== 'tool' &&
+    (thinking.length > 0 ||
+      message.toolCalls.length > 0 ||
+      (isStructured && !textOnly && contentText.trim().length > 0))
   const showAsProse = !isStructured || textOnly
   const md = showAsProse && looksLikeMarkdown(contentText)
+  // Mixed content has no separate `structured` mode: its `raw` is the JSON tree.
+  const hasStructuredMode = textOnly
+  // The mode outlives the selected message; fall back when it no longer applies.
+  const mode = selectedMode === 'structured' && !hasStructuredMode ? 'auto' : selectedMode
   // Per-block rendering keeps the original array index so the label lines up
   // with the vector shown in `structured` mode even when blank blocks are skipped.
   const blocks =
-    mode === 'auto' && textOnly && Array.isArray(content) && content.length > 1
+    mode === 'auto' && !sectioned && textOnly && Array.isArray(content) && content.length > 1
       ? content
           .map((b, index) => ({ index, text: textBlockText(b) }))
           .filter((b) => b.text.trim().length > 0)
@@ -175,9 +253,9 @@ function ContentView({ message }: { message: TraceMessage }) {
           className="h-6 rounded-none px-2 text-[11px]"
           onClick={() => setMode('auto')}
         >
-          {showAsProse ? (md ? 'markdown' : 'text') : 'structured'}
+          {sectioned ? 'message' : showAsProse ? (md ? 'markdown' : 'text') : 'structured'}
         </Button>
-        {textOnly && (
+        {hasStructuredMode && (
           <Button
             variant={mode === 'structured' ? 'secondary' : 'ghost'}
             size="sm"
@@ -195,10 +273,15 @@ function ContentView({ message }: { message: TraceMessage }) {
         >
           raw
         </Button>
-        <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-          {contentText.length.toLocaleString()} chars
-        </span>
-        <CopyButton text={contentText} label="Copy content" />
+        {/* In sections each one carries its own count and copy button. */}
+        {!(sectioned && mode === 'auto') && (
+          <>
+            <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+              {contentText.length.toLocaleString()} chars
+            </span>
+            <CopyButton text={contentText} label="Copy content" />
+          </>
+        )}
       </div>
 
       {mode === 'structured' ? (
@@ -211,6 +294,8 @@ function ContentView({ message }: { message: TraceMessage }) {
             {contentText}
           </pre>
         )
+      ) : sectioned ? (
+        <MessageSections message={message} thinking={thinking} />
       ) : !showAsProse ? (
         <JsonViewer value={content!} label="content" />
       ) : blocks && blocks.length > 1 ? (
