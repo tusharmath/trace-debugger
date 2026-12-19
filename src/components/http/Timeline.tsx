@@ -31,7 +31,7 @@ const GUTTER = 112
 const LANE = 16
 const OVERVIEW_HEIGHT = 44
 /** The narrowest and the widest a candle is drawn, in px. */
-const CANDLE_MIN = 5
+const CANDLE_MIN = 2
 const CANDLE_MAX = 11
 const VENDOR_BAR: Record<Vendor | 'other', string> = {
   anthropic: 'bg-orange-500',
@@ -41,14 +41,56 @@ const VENDOR_BAR: Record<Vendor | 'other', string> = {
   other: 'bg-zinc-400 dark:bg-zinc-500',
 }
 
-function failed(bar: TimelineBar): boolean {
-  const { exchange } = bar.item
-  return exchange.outcome !== 'complete' || (exchange.response?.status ?? 0) >= 400
-}
-
 /** The share of the token axis a count takes, as a CSS height. */
 function share(tokens: number, scale: number): string {
   return `${Math.min(100, (tokens / scale) * 100)}%`
+}
+
+/**
+ * The token chart in small, over the whole trace: read (green), written
+ * (amber) and uncached (red) tokens of every request. Memoized: nothing in
+ * it changes while the window is dragged.
+ */
+const OverviewPillars = memo(function OverviewPillars({
+  model,
+  candles,
+  scale,
+}: {
+  model: TimelineModel
+  candles: Map<number, Candle>
+  scale: number
+}) {
+  const full = model.domain[1] - model.domain[0]
+  return (
+    <>
+      {model.bars.map((bar) => {
+        const candle = candles.get(bar.item.exchange.index)
+        if (!candle) return null
+        return (
+          <span
+            key={bar.item.exchange.index}
+            className="absolute bottom-0 flex min-h-px w-[2px] flex-col-reverse opacity-60"
+            style={{ left: `${((bar.start - model.domain[0]) / full) * 100}%`, height: share(candle.prompt, scale) }}
+          >
+            {candle.verdict === null ? (
+              <span className="flex-1 bg-zinc-500" />
+            ) : (
+              <>
+                <span className="bg-emerald-500" style={{ flexGrow: candle.read }} />
+                <span className="bg-amber-500" style={{ flexGrow: candle.write }} />
+                <span className="bg-rose-500" style={{ flexGrow: candle.uncached }} />
+              </>
+            )}
+          </span>
+        )
+      })}
+    </>
+  )
+})
+
+function failed(bar: TimelineBar): boolean {
+  const { exchange } = bar.item
+  return exchange.outcome !== 'complete' || (exchange.response?.status ?? 0) >= 400
 }
 
 /**
@@ -70,7 +112,7 @@ const CandleShape = memo(function CandleShape({ candle, scale }: { candle: Candl
       )}
       {rest > 0 && (
         <span
-          className="absolute left-1/2 flex w-[3px] -translate-x-1/2 flex-col-reverse"
+          className="absolute left-1/2 flex min-h-[2px] w-[3px] max-w-full -translate-x-1/2 flex-col-reverse"
           style={{ bottom: share(candle.read, scale), height: share(rest, scale) }}
         >
           {candle.verdict === null ? (
@@ -485,9 +527,14 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
     return candle ? [{ bar, candle }] : []
   })
   const placed = placeCandles(
-    withCandle.map(({ bar }) => [(pct(bar.start) / 100) * plotWidth, (pct(bar.end) / 100) * plotWidth]),
+    withCandle.map(({ bar }) => (pct(bar.start) / 100) * plotWidth),
     { min: CANDLE_MIN, max: CANDLE_MAX },
-  ).map((place, i) => ({ ...place, index: withCandle[i].bar.item.exchange.index, candle: withCandle[i].candle }))
+  )
+    .map((place, i) => ({ ...place, index: withCandle[i].bar.item.exchange.index, candle: withCandle[i].candle }))
+    // Only what is on screen: a request that began before the window has its candle left of it.
+    .filter(({ left, width }) => left + width > 0 && left < plotWidth)
+    // Tallest first, so a candle that shares its place with a taller one is drawn in front of it.
+    .sort((a, b) => b.candle.prompt - a.candle.prompt)
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
   if (empty) {
@@ -617,27 +664,7 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
           onDoubleClick={() => reset(null)}
           title="Drag to choose a window · drag the window to move it · double-click to reset"
         >
-          {model.bars.map((bar) => {
-            const candle = candles.byIndex.get(bar.item.exchange.index)
-            if (!candle) return null
-            const left = overviewPct(bar.start)
-            return (
-              <span
-                key={bar.item.exchange.index}
-                className={cn(
-                  'absolute bottom-0 flex flex-col-reverse opacity-60',
-                  candle.verdict === null ? 'bg-zinc-500' : 'bg-rose-500',
-                )}
-                style={{
-                  left: `${left}%`,
-                  width: 2,
-                  height: share(candle.prompt, candles.scale),
-                }}
-              >
-                <span className="bg-emerald-500" style={{ height: `${(candle.read / candle.prompt) * 100}%` }} />
-              </span>
-            )
-          })}
+          <OverviewPillars model={model} candles={candles.byIndex} scale={candles.scale} />
           {model.bars.map((bar) => {
             const left = overviewPct(bar.start)
             return (
@@ -709,7 +736,7 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
           </div>
 
           {/* Token chart: one candle per request, standing where the request starts. */}
-          <div className="sticky top-5 z-20 flex h-24 border-b border-border bg-background">
+          <div className="sticky top-5 z-20 flex h-16 border-b border-border bg-background">
             <div
               className="flex shrink-0 flex-col justify-between border-r border-border px-1.5 py-0.5 font-mono text-[10px]"
               style={{ width: GUTTER }}
@@ -719,21 +746,25 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
                 'Hollow red box: tokens the request should have read from the cache and did not (a miss).'
               }
             >
-              <span className="text-right text-muted-foreground tabular-nums">{formatTokens(candles.scale)}</span>
+              <span className="text-right text-muted-foreground tabular-nums">
+                {candles.byIndex.size > 0 ? formatTokens(candles.scale) : ''}
+              </span>
               <span>
-                tokens
+                prompt tokens
                 <span className="block text-muted-foreground">per request</span>
               </span>
               <span className="text-right text-muted-foreground tabular-nums">0</span>
             </div>
             <div className="relative min-w-0 flex-1 overflow-hidden">
               <span className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
-              <span className="pointer-events-none absolute top-1/2 left-1 font-mono text-[9px] leading-3 text-muted-foreground">
-                {formatTokens(candles.scale / 2)}
-              </span>
-              {candles.byIndex.size === 0 && (
+              {placed.length > 0 && (
+                <span className="pointer-events-none absolute top-1/2 left-1 font-mono text-[9px] leading-3 text-muted-foreground">
+                  {formatTokens(candles.scale / 2)}
+                </span>
+              )}
+              {placed.length === 0 && (
                 <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] text-muted-foreground">
-                  No model call here reports its tokens.
+                  No request in view reports its tokens.
                 </span>
               )}
               {placed.map(({ index, candle, left, width }) => (
@@ -742,6 +773,8 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
                   data-index={index}
                   className={cn(
                     'absolute inset-y-0 cursor-pointer',
+                    // A miss stays on top of the candles around it.
+                    candle.missed > 0 && 'z-[5]',
                     selected === index && 'z-10 bg-foreground/15 outline outline-1 outline-foreground/60',
                     hover === index && selected !== index && 'bg-foreground/10',
                   )}

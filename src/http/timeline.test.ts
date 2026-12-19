@@ -311,40 +311,45 @@ describe('cache candles', () => {
     expect(cacheCandle(null, undefined)).toBeNull()
   })
 
-  it('stands candles side by side when their requests start together', () => {
-    const size = { min: 5, max: 11 }
-    // Wide enough apart: each stands at its start, as wide as it is long, within the limits.
-    expect(
-      placeCandles(
-        [
-          [0, 2],
-          [20, 28],
-          [100, 400],
-        ],
-        size,
-      ),
-    ).toEqual([
-      { left: 0, width: 5 },
-      { left: 20, width: 8 },
+  it('never draws a miss taller than the prompt of its request', () => {
+    const grouping = groupExchanges([
+      call(0, 0, 100, { input_tokens: 10, cache_creation_input_tokens: 30_000 }),
+      // The prompt shrank (tools were dropped), and nothing was read.
+      call(1, 1000, 100, { input_tokens: 5010, cache_read_input_tokens: 0 }),
+    ])
+    const results = analyseCache(grouping)
+    expect(results.get(1)).toMatchObject({ verdict: 'miss', expected: 30_000 })
+    expect(cacheCandle(grouping.byIndex.get(1)!.call, results.get(1))).toMatchObject({ prompt: 5010, missed: 5010 })
+  })
+
+  it('keeps candles at their requests, thinner where requests are dense', () => {
+    const size = { min: 2, max: 11 }
+    // Far apart: each is as wide as a candle gets.
+    expect(placeCandles([0, 20, 100], size)).toEqual([
+      { left: 0, width: 11 },
+      { left: 20, width: 11 },
       { left: 100, width: 11 },
     ])
-    // Three that start within a few px: the later ones move right, one px apart.
-    expect(
-      placeCandles(
-        [
-          [10, 300],
-          [12, 300],
-          [13, 14],
-        ],
-        size,
-      ).map((c) => c.left),
-    ).toEqual([10, 22, 34])
-    // A crowd does not push a candle more than 33 px off its place: it overlaps instead.
-    const crowd = placeCandles(
-      Array.from({ length: 6 }, () => [0, 100] as [number, number]),
+    // A few px apart: none moves, each ends before the next starts.
+    expect(placeCandles([0, 4, 8, 9], size)).toEqual([
+      { left: 0, width: 3 },
+      { left: 4, width: 3 },
+      { left: 8, width: 2 },
+      { left: 9, width: 11 },
+    ])
+    // A long dense run stays in place, and so in order.
+    const run = placeCandles(
+      Array.from({ length: 500 }, (_, i) => i * 2.6),
       size,
     )
-    expect(crowd.map((c) => c.left)).toEqual([0, 12, 24, 0, 0, 0])
+    expect(run.every((c, i) => c.left === i * 2.6 && c.width === (i === 499 ? 11 : 2))).toBe(true)
+    // Requests on the same px share their place, and end before the next one further right.
+    expect(placeCandles([10, 10, 10, 16], size)).toEqual([
+      { left: 10, width: 5 },
+      { left: 10, width: 5 },
+      { left: 10, width: 5 },
+      { left: 16, width: 11 },
+    ])
     expect(placeCandles([], size)).toEqual([])
   })
 
