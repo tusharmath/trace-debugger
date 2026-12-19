@@ -14,15 +14,8 @@ export interface ExchangeFilters {
 
 export const EMPTY_FILTERS: ExchangeFilters = { query: '', host: '', vendors: [], outcomes: [], group: '' }
 
-/**
- * Exchanges that pass the filters, in start order. With a `range` (the
- * timeline's window), only exchanges that overlap it pass.
- */
-export function filterExchanges(
-  grouping: Grouping,
-  filters: ExchangeFilters,
-  range: TimeRange | null = null,
-): AnalysedExchange[] {
+/** Exchanges that pass the filters, in start order. */
+export function filterExchanges(grouping: Grouping, filters: ExchangeFilters): AnalysedExchange[] {
   const q = filters.query.toLowerCase()
   return grouping.ordered.filter(({ exchange, call }) => {
     const { host } = parseUrl(exchange.url)
@@ -33,16 +26,17 @@ export function filterExchanges(
       const g = grouping.groupOf.get(exchange.index)
       if (filters.group === 'ungrouped' ? g !== undefined : g !== filters.group) return false
     }
-    if (range) {
-      // An exchange without a readable start time is not on the timeline, so no window holds it.
-      const span = exchangeSpan(exchange)
-      if (!span || !overlaps(span, range)) return false
-    }
-    if (
-      q &&
-      !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)
-    )
-      return false
+    if (q && !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)) return false
     return true
+  })
+}
+
+/** The exchanges that overlap the timeline's window; all of them when there is no window. */
+export function filterByRange(items: AnalysedExchange[], range: TimeRange | null): AnalysedExchange[] {
+  if (!range) return items
+  return items.filter(({ exchange }) => {
+    // An exchange without a readable start time is not on the timeline, so no window holds it.
+    const span = exchangeSpan(exchange)
+    return span !== null && overlaps(span, range)
   })
 }

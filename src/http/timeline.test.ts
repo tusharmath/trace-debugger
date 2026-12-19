@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { analyseCache, cacheStats, summariseCache } from './cache'
-import { EMPTY_FILTERS, filterExchanges } from './filter'
+import { EMPTY_FILTERS, filterByRange, filterExchanges } from './filter'
 import type { Exchange } from './format'
 import { groupExchanges } from './group'
 import { fixture } from './testing'
@@ -138,10 +138,20 @@ describe('timeline model', () => {
   it('filters the list to the exchanges that overlap the window', () => {
     const usage = { input_tokens: 1 }
     const grouping = groupExchanges([call(0, 0, 500, usage), call(1, 600, 100, usage), call(2, 900, 100, usage)])
-    const inWindow = (range: TimeRange) => filterExchanges(grouping, EMPTY_FILTERS, range).map((a) => a.exchange.index)
+    const inWindow = (range: TimeRange) => filterByRange(grouping.ordered, range).map((a) => a.exchange.index)
     expect(inWindow([T0 + 400, T0 + 650])).toEqual([0, 1])
     expect(inWindow([T0 + 720, T0 + 800])).toEqual([])
-    expect(filterExchanges(grouping, EMPTY_FILTERS)).toHaveLength(3)
+    expect(filterByRange(grouping.ordered, null)).toHaveLength(3)
+  })
+
+  it('shows only the exchanges that pass the filters, on a domain that fits them', () => {
+    const usage = { input_tokens: 1 }
+    const grouping = groupExchanges([call(0, 0, 100, usage), call(1, 400, 100, usage, 'b'), call(2, 900, 100, usage, 'b')])
+    const model = buildTimeline(grouping, filterExchanges(grouping, { ...EMPTY_FILTERS, group: 'g2' }))
+    expect(model.tracks.map((t) => t.id)).toEqual(['g2'])
+    expect(model.bars.map((b) => [b.item.exchange.index, b.track])).toEqual([[1, 0], [2, 0]])
+    expect(model.domain).toEqual([T0 + 400, T0 + 1000])
+    expect(buildTimeline(grouping, [])).toMatchObject({ bars: [], tracks: [], domain: [0, 1] })
   })
 })
 

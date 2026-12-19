@@ -61,24 +61,9 @@ function wavePath(points: WavePoint[], level: (p: WavePoint) => number, range: T
 }
 
 /** The cache wave: prompt size over time, split into cache read, cache write and uncached tokens. */
-function Wave({
-  points,
-  range,
-  yMax,
-  className,
-}: {
-  points: WavePoint[]
-  range: TimeRange
-  yMax: number
-  className?: string
-}) {
+function Wave({ points, range, yMax, className }: { points: WavePoint[]; range: TimeRange; yMax: number; className?: string }) {
   return (
-    <svg
-      viewBox="0 0 1000 100"
-      preserveAspectRatio="none"
-      className={cn('pointer-events-none absolute inset-0 size-full', className)}
-      aria-hidden
-    >
+    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" className={cn('pointer-events-none absolute inset-0 size-full', className)} aria-hidden>
       <path d={wavePath(points, (p) => p.prompt, range, yMax)} className="fill-rose-500/70" />
       <path d={wavePath(points, (p) => p.cached, range, yMax)} className="fill-amber-500" />
       <path d={wavePath(points, (p) => p.read, range, yMax)} className="fill-emerald-500" />
@@ -86,17 +71,7 @@ function Wave({
   )
 }
 
-function Tip({
-  bar,
-  result,
-  group,
-  origin,
-}: {
-  bar: TimelineBar
-  result: CacheResult | undefined
-  group: string | undefined
-  origin: number
-}) {
+function Tip({ bar, result, group, origin }: { bar: TimelineBar; result: CacheResult | undefined; group: string | undefined; origin: number }) {
   const { exchange, call } = bar.item
   const { host, pathAndQuery } = parseUrl(exchange.url)
   const usage = call?.usage
@@ -107,11 +82,12 @@ function Tip({
         {pathAndQuery}
       </div>
       {(call?.model || group) && (
-        <div className="text-muted-foreground">{[call?.model, group].filter(Boolean).join(' · ')}</div>
+        <div className="text-muted-foreground">
+          {[call?.model, group].filter(Boolean).join(' · ')}
+        </div>
       )}
       <div>
-        +{formatOffset(bar.start - origin)} · ttfb{' '}
-        {formatMs(bar.firstByte === null ? null : Math.round(bar.firstByte - bar.start))} · total{' '}
+        +{formatOffset(bar.start - origin)} · ttfb {formatMs(bar.firstByte === null ? null : Math.round(bar.firstByte - bar.start))} · total{' '}
         {formatMs(exchange.duration_ms)}
       </div>
       <div className={failed(bar) ? 'text-red-700 dark:text-red-300' : 'text-muted-foreground'}>
@@ -119,10 +95,7 @@ function Tip({
       </div>
       {usage && (usage.input !== undefined || usage.output !== undefined) && (
         <div className="text-muted-foreground">
-          {[
-            usage.input !== undefined && `in ${formatTokens(usage.input)}`,
-            usage.output !== undefined && `out ${formatTokens(usage.output)}`,
-          ]
+          {[usage.input !== undefined && `in ${formatTokens(usage.input)}`, usage.output !== undefined && `out ${formatTokens(usage.output)}`]
             .filter(Boolean)
             .join(' · ')}
         </div>
@@ -135,8 +108,7 @@ function Tip({
               <span className={verdictColor(result)}>{percent(result.stats.hitRate)} from cache</span>
             </div>
             <div>
-              read {formatTokens(result.stats.read)} · write {formatTokens(result.stats.write)} · uncached{' '}
-              {formatTokens(result.stats.uncached)}
+              read {formatTokens(result.stats.read)} · write {formatTokens(result.stats.write)} · uncached {formatTokens(result.stats.uncached)}
             </div>
             <div className={verdictColor(result)}>{describeVerdict(result)}</div>
           </div>
@@ -168,10 +140,9 @@ interface OverviewDrag {
 
 interface TimelineProps {
   grouping: Grouping
+  /** Built from the exchanges that pass the filters. */
   model: TimelineModel
   cache: Map<number, CacheResult>
-  /** Exchanges that pass the list's filters; the rest are dimmed. */
-  passing: Set<number>
   /** The visible window; `null` shows the whole trace. */
   range: TimeRange | null
   onRange: (range: TimeRange | null) => void
@@ -179,7 +150,7 @@ interface TimelineProps {
   onSelect: (index: number) => void
 }
 
-export function Timeline({ grouping, model, cache, passing, range, onRange, selected, onSelect }: TimelineProps) {
+export function Timeline({ grouping, model, cache, range, onRange, selected, onSelect }: TimelineProps) {
   const { domain } = model
   const full = domain[1] - domain[0]
   const view = useMemo(() => (range ? clampRange(range, domain) : domain), [range, domain])
@@ -208,6 +179,9 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   )
 
   /** What the native wheel listener reads; it is attached once. */
+  /** Nothing to draw: the plot is not mounted, so there is nothing to observe or listen on. */
+  const empty = model.bars.length === 0
+
   const live = useRef({ view, domain, apply })
   useLayoutEffect(() => {
     live.current = { view, domain, apply }
@@ -220,7 +194,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const observer = new ResizeObserver(() => setPlotWidth(plot.clientWidth))
     observer.observe(plot)
     return () => observer.disconnect()
-  }, [])
+  }, [empty])
 
   // Wheel: sideways pans; with ctrl/cmd (or a pinch), or over the overview, it zooms.
   // A native listener, because React's wheel handler is passive and cannot stop the page zooming.
@@ -250,7 +224,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       main.removeEventListener('wheel', onWheel)
       overview.removeEventListener('wheel', onWheel)
     }
-  }, [])
+  }, [empty])
 
   const inView = useMemo(() => model.bars.filter((b) => b.end >= view[0] && b.start <= view[1]), [model, view])
   const byTrack = useMemo(() => {
@@ -261,31 +235,29 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const summary = useMemo(
     () =>
       summariseCache(
-        inView.filter((b) => passing.has(b.item.exchange.index)).map((b) => b.item),
+        inView.map((b) => b.item),
         cache,
       ),
-    [inView, passing, cache],
+    [inView, cache],
   )
   /** Calls in the window that missed the cache, fully or partly. */
   const alerts = useMemo(
     () =>
       inView.filter((b) => {
         const verdict = cache.get(b.item.exchange.index)?.verdict
-        return passing.has(b.item.exchange.index) && (verdict === 'miss' || verdict === 'partial')
+        return verdict === 'miss' || verdict === 'partial'
       }),
-    [inView, passing, cache],
+    [inView, cache],
   )
   const wave = useMemo(
     () =>
       cacheWave(
         model.bars.flatMap((bar) => {
           const stats = cache.get(bar.item.exchange.index)?.stats
-          return stats?.reported && passing.has(bar.item.exchange.index)
-            ? [{ start: bar.start, end: bar.end, ...stats }]
-            : []
+          return stats?.reported ? [{ start: bar.start, end: bar.end, ...stats }] : []
         }),
       ),
-    [model, passing, cache],
+    [model, cache],
   )
 
   const zoomBy = (factor: number) => apply(zoomRange(view, domain, factor, (view[0] + view[1]) / 2))
@@ -333,10 +305,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       cursor.style.display = inside ? 'block' : 'none'
       cursor.style.transform = `translateX(${e.clientX - rect.left}px)`
       if (cursorLabelRef.current) {
-        cursorLabelRef.current.textContent = formatOffset(
-          view[0] + ((e.clientX - rect.left) / rect.width) * span - domain[0],
-          span / 100,
-        )
+        cursorLabelRef.current.textContent = formatOffset(view[0] + ((e.clientX - rect.left) / rect.width) * span - domain[0], span / 100)
       }
     }
     if (!drag) {
@@ -359,9 +328,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       e.currentTarget.dataset.dragging = 'true'
       apply(panRange(drag.view, domain, -(dx / drag.rect.width) * length))
     } else {
-      const at = (x: number) =>
-        drag.view[0] +
-        ((Math.min(drag.rect.right, Math.max(drag.rect.left, x)) - drag.rect.left) / drag.rect.width) * length
+      const at = (x: number) => drag.view[0] + ((Math.min(drag.rect.right, Math.max(drag.rect.left, x)) - drag.rect.left) / drag.rect.width) * length
       setSelection([Math.min(at(drag.x), at(e.clientX)), Math.max(at(drag.x), at(e.clientX))])
     }
   }
@@ -416,8 +383,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const drag = overviewDrag.current
     overviewDrag.current = null
     // A click outside the window moves the window there.
-    if (drag && !drag.moved && drag.kind === 'new' && range)
-      apply(panRange(view, domain, drag.t - (view[0] + view[1]) / 2))
+    if (drag && !drag.moved && drag.kind === 'new' && range) apply(panRange(view, domain, drag.t - (view[0] + view[1]) / 2))
   }
 
   const nextAlert = () => {
@@ -432,10 +398,10 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const ruler = ticks(view, domain[0], Math.max(2, Math.floor(plotWidth / 90)))
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
-  if (model.bars.length === 0) {
+  if (empty) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        No exchange has a readable start time.
+        {model.untimed > 0 ? 'No exchange here has a readable start time.' : 'No exchanges match.'}
       </div>
     )
   }
@@ -461,13 +427,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
               title={`${formatTokens(summary.read)} of ${formatTokens(summary.prompt)} prompt tokens were read from the cache, over ${summary.calls} model call${summary.calls > 1 ? 's' : ''} in the window`}
             >
               cache hit
-              <span
-                className={
-                  summary.hitRate >= 0.5
-                    ? 'text-emerald-700 dark:text-emerald-300'
-                    : 'text-amber-700 dark:text-amber-300'
-                }
-              >
+              <span className={summary.hitRate >= 0.5 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}>
                 {percent(summary.hitRate)}
               </span>
             </Badge>
@@ -491,10 +451,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                 title="Select the next call that missed the cache"
                 onClick={nextAlert}
               >
-                {[
-                  summary.misses > 0 && `${summary.misses} miss${summary.misses > 1 ? 'es' : ''}`,
-                  summary.partials > 0 && `${summary.partials} partial`,
-                ]
+                {[summary.misses > 0 && `${summary.misses} miss${summary.misses > 1 ? 'es' : ''}`, summary.partials > 0 && `${summary.partials} partial`]
                   .filter(Boolean)
                   .join(' · ')}
               </Button>
@@ -505,36 +462,13 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
           drag to pan · drag the ruler or shift-drag to zoom in · ⌘/ctrl-scroll to zoom · W A S D
         </span>
         <div className="ml-auto flex shrink-0 items-center lg:ml-0">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-none"
-            title="Zoom in (W)"
-            aria-label="Zoom in"
-            onClick={() => zoomBy(0.5)}
-          >
+          <Button variant="ghost" size="icon-xs" className="rounded-none" title="Zoom in (W)" aria-label="Zoom in" onClick={() => zoomBy(0.5)}>
             <ZoomIn />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-none"
-            title="Zoom out (S)"
-            aria-label="Zoom out"
-            disabled={!range}
-            onClick={() => zoomBy(2)}
-          >
+          <Button variant="ghost" size="icon-xs" className="rounded-none" title="Zoom out (S)" aria-label="Zoom out" disabled={!range} onClick={() => zoomBy(2)}>
             <ZoomOut />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-none"
-            title="Show the whole trace (0)"
-            aria-label="Show the whole trace"
-            disabled={!range}
-            onClick={() => onRange(null)}
-          >
+          <Button variant="ghost" size="icon-xs" className="rounded-none" title="Show the whole trace (0)" aria-label="Show the whole trace" disabled={!range} onClick={() => onRange(null)}>
             <Maximize2 />
           </Button>
         </div>
@@ -542,10 +476,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
 
       {/* Overview: the whole trace, with the window as a brush. */}
       <div className="flex shrink-0 border-b border-border bg-muted/30" style={{ height: OVERVIEW_HEIGHT }}>
-        <div
-          className="flex shrink-0 flex-col justify-center border-r border-border px-1.5 font-mono text-[10px] text-muted-foreground"
-          style={{ width: GUTTER }}
-        >
+        <div className="flex shrink-0 flex-col justify-center border-r border-border px-1.5 font-mono text-[10px] text-muted-foreground" style={{ width: GUTTER }}>
           <span>overview</span>
           <span>{formatMs(Math.round(full))}</span>
         </div>
@@ -568,27 +499,19 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                 className={cn(
                   'absolute h-[2px] min-w-px',
                   failed(bar) ? 'bg-red-500' : VENDOR_BAR[bar.item.call?.vendor ?? 'other'],
-                  !passing.has(bar.item.exchange.index) && 'opacity-20',
                 )}
                 style={{
                   left: `${left}%`,
                   width: `${overviewPct(bar.end) - left}%`,
-                  top:
-                    3 + (model.tracks.length > 1 ? bar.track / (model.tracks.length - 1) : 0.5) * (OVERVIEW_HEIGHT - 9),
+                  top: 3 + (model.tracks.length > 1 ? bar.track / (model.tracks.length - 1) : 0.5) * (OVERVIEW_HEIGHT - 9),
                 }}
               />
             )
           })}
           {range && (
             <>
-              <div
-                className="absolute inset-y-0 left-0 bg-background/70"
-                style={{ width: `${overviewPct(view[0])}%` }}
-              />
-              <div
-                className="absolute inset-y-0 right-0 bg-background/70"
-                style={{ width: `${100 - overviewPct(view[1])}%` }}
-              />
+              <div className="absolute inset-y-0 left-0 bg-background/70" style={{ width: `${overviewPct(view[0])}%` }} />
+              <div className="absolute inset-y-0 right-0 bg-background/70" style={{ width: `${100 - overviewPct(view[1])}%` }} />
               <div
                 className="absolute inset-y-0 min-w-[3px] cursor-grab border-x-2 border-primary bg-primary/10"
                 style={{ left: `${overviewPct(view[0])}%`, width: `${overviewPct(view[1]) - overviewPct(view[0])}%` }}
@@ -619,11 +542,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
             <div className="shrink-0 border-r border-border" style={{ width: GUTTER }} />
             <div ref={plotRef} className="relative min-w-0 flex-1 overflow-hidden">
               {ruler.at.map((t) => (
-                <span
-                  key={t}
-                  className="absolute top-0 h-full border-l border-border pl-1 font-mono text-[10px] leading-5 whitespace-nowrap text-muted-foreground"
-                  style={{ left: `${pct(t)}%` }}
-                >
+                <span key={t} className="absolute top-0 h-full border-l border-border pl-1 font-mono text-[10px] leading-5 whitespace-nowrap text-muted-foreground" style={{ left: `${pct(t)}%` }}>
                   {formatOffset(t - domain[0], ruler.step)}
                 </span>
               ))}
@@ -631,23 +550,15 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
           </div>
 
           <div className="sticky top-5 z-20 flex h-12 border-b border-border bg-background">
-            <div
-              className="flex shrink-0 flex-col justify-center border-r border-border px-1.5 font-mono text-[10px]"
-              style={{ width: GUTTER }}
-            >
+            <div className="flex shrink-0 flex-col justify-center border-r border-border px-1.5 font-mono text-[10px]" style={{ width: GUTTER }}>
               <span>cache</span>
-              <span
-                className="truncate text-muted-foreground"
-                title="The most prompt tokens in flight at once: the top of the wave"
-              >
+              <span className="truncate text-muted-foreground" title="The most prompt tokens in flight at once: the top of the wave">
                 {wave.peak > 0 ? `peak ${formatTokens(wave.peak)}` : 'not reported'}
               </span>
             </div>
             <div className="relative min-w-0 flex-1 overflow-hidden">
               {wave.points.length === 0 ? (
-                <span className="absolute inset-0 flex items-center px-2 font-mono text-[10px] text-muted-foreground">
-                  No model call here reports cache counters.
-                </span>
+                <span className="absolute inset-0 flex items-center px-2 font-mono text-[10px] text-muted-foreground">No model call here reports cache counters.</span>
               ) : (
                 <Wave points={wave.points} range={view} yMax={wave.peak} />
               )}
@@ -670,16 +581,8 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
 
           {model.tracks.map((track, i) => (
             <div key={track.id} className="flex border-b border-border" style={{ height: track.lanes * LANE + 4 }}>
-              <div
-                className="flex shrink-0 items-start gap-1 overflow-hidden border-r border-border px-1.5 pt-0.5 font-mono text-[10px]"
-                style={{ width: GUTTER }}
-                title={track.label}
-              >
-                <span
-                  className={track.id === 'other' ? 'text-muted-foreground' : 'text-violet-600 dark:text-violet-400'}
-                >
-                  {track.id}
-                </span>
+              <div className="flex shrink-0 items-start gap-1 overflow-hidden border-r border-border px-1.5 pt-0.5 font-mono text-[10px]" style={{ width: GUTTER }} title={track.label}>
+                <span className={track.id === 'other' ? 'text-muted-foreground' : 'text-violet-600 dark:text-violet-400'}>{track.id}</span>
                 {track.id !== 'other' && <span className="truncate text-muted-foreground">{track.label}</span>}
               </div>
               <div className="relative min-w-0 flex-1 overflow-hidden">
@@ -688,8 +591,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                   const result = cache.get(exchange.index)
                   const left = pct(bar.start)
                   const width = pct(bar.end) - left
-                  const wait =
-                    bar.end > bar.start ? (((bar.firstByte ?? bar.end) - bar.start) / (bar.end - bar.start)) * 100 : 100
+                  const wait = bar.end > bar.start ? (((bar.firstByte ?? bar.end) - bar.start) / (bar.end - bar.start)) * 100 : 100
                   const color = VENDOR_BAR[call?.vendor ?? 'other']
                   return (
                     <div
@@ -697,7 +599,6 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                       data-index={exchange.index}
                       className={cn(
                         'absolute flex h-3 min-w-[3px] cursor-pointer overflow-hidden',
-                        !passing.has(exchange.index) && 'opacity-20',
                         failed(bar) && 'outline outline-1 outline-red-500',
                         selected === exchange.index && 'z-10 ring-2 ring-foreground',
                         hover === exchange.index && selected !== exchange.index && 'ring-1 ring-foreground/60',
@@ -712,12 +613,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                           {call?.model ?? parseUrl(exchange.url).host}
                         </span>
                       )}
-                      {result?.stats.reported && (
-                        <CacheBar
-                          stats={result.stats}
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px]"
-                        />
-                      )}
+                      {result?.stats.reported && <CacheBar stats={result.stats} className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px]" />}
                     </div>
                   )
                 })}
@@ -726,31 +622,21 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
           ))}
           {model.untimed > 0 && (
             <div className="px-1.5 py-1 font-mono text-[10px] text-muted-foreground">
-              {model.untimed} exchange{model.untimed > 1 ? 's have' : ' has'} no readable start time and{' '}
-              {model.untimed > 1 ? 'are' : 'is'} not shown.
+              {model.untimed} exchange{model.untimed > 1 ? 's have' : ' has'} no readable start time and {model.untimed > 1 ? 'are' : 'is'} not shown.
             </div>
           )}
         </div>
 
         {/* Over the plot: grid lines, the range being dragged out, and the cursor. */}
-        <div
-          className="pointer-events-none absolute inset-y-0 z-30 overflow-hidden"
-          style={{ left: GUTTER, width: plotWidth }}
-        >
+        <div className="pointer-events-none absolute inset-y-0 z-30 overflow-hidden" style={{ left: GUTTER, width: plotWidth }}>
           {ruler.at.map((t) => (
             <span key={t} className="absolute inset-y-0 border-l border-border/60" style={{ left: `${pct(t)}%` }} />
           ))}
           {selection && (
-            <div
-              className="absolute inset-y-0 border-x border-primary bg-primary/15"
-              style={{ left: `${pct(selection[0])}%`, width: `${pct(selection[1]) - pct(selection[0])}%` }}
-            />
+            <div className="absolute inset-y-0 border-x border-primary bg-primary/15" style={{ left: `${pct(selection[0])}%`, width: `${pct(selection[1]) - pct(selection[0])}%` }} />
           )}
           <div ref={cursorRef} className="absolute inset-y-0 left-0 hidden border-l border-foreground/50">
-            <span
-              ref={cursorLabelRef}
-              className="absolute top-0 left-0 bg-foreground px-1 font-mono text-[10px] leading-5 whitespace-nowrap text-background"
-            />
+            <span ref={cursorLabelRef} className="absolute top-0 left-0 bg-foreground px-1 font-mono text-[10px] leading-5 whitespace-nowrap text-background" />
           </div>
         </div>
       </div>
@@ -762,14 +648,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
           !hovered && 'hidden',
         )}
       >
-        {hovered && (
-          <Tip
-            bar={hovered}
-            result={cache.get(hovered.item.exchange.index)}
-            group={grouping.groupOf.get(hovered.item.exchange.index)}
-            origin={domain[0]}
-          />
-        )}
+        {hovered && <Tip bar={hovered} result={cache.get(hovered.item.exchange.index)} group={grouping.groupOf.get(hovered.item.exchange.index)} origin={domain[0]} />}
       </div>
     </div>
   )
