@@ -7,11 +7,12 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { useDefaultLayout } from 'react-resizable-panels'
 import { AlertTriangle, Bug, ChartNoAxesGantt, X } from 'lucide-react'
 import { ExchangeDetail } from '@/components/http/ExchangeDetail'
+import { ExchangeFilterBar } from '@/components/http/ExchangeFilterBar'
 import { ExchangeList } from '@/components/http/ExchangeList'
 import { Timeline } from '@/components/http/Timeline'
 import { analyseCache, type CacheResult } from '@/http/cache'
 import { EMPTY_FILTERS, filterExchanges, type ExchangeFilters } from '@/http/filter'
-import { buildTimeline, type TimeRange } from '@/http/timeline'
+import { buildTimeline, isFullRange, MIN_SPAN, type TimeRange } from '@/http/timeline'
 import { ExportRedacted } from '@/components/http/ExportRedacted'
 import { TraceUploader } from '@/components/TraceUploader'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -33,7 +34,12 @@ function App() {
     id: 'trace-debugger:http-split',
     storage: window.localStorage,
   })
-  const timelineLayout = useDefaultLayout({ id: 'trace-debugger:timeline-split', storage: window.localStorage })
+  const timelineLayout = useDefaultLayout({
+    id: 'trace-debugger:timeline-split',
+    // One saved layout per set of panels, so hiding the timeline keeps its height.
+    panelIds: showTimeline ? ['timeline', 'exchanges-and-detail'] : ['exchanges-and-detail'],
+    storage: window.localStorage,
+  })
 
   const onLoaded = useCallback((t: TraceFile) => {
     setTrace(t)
@@ -50,13 +56,22 @@ function App() {
   }, [])
 
   const grouping = useMemo(() => (trace ? groupExchanges(trace.exchanges) : null), [trace])
-  const timeline = useMemo(() => (grouping ? buildTimeline(grouping) : null), [grouping])
+  /** The exchanges that pass the filters: what the timeline and the list show. */
+  const matching = useMemo(() => (grouping ? filterExchanges(grouping, filters) : []), [grouping, filters])
+  const timeline = useMemo(() => (grouping ? buildTimeline(grouping, matching) : null), [grouping, matching])
+  /**
+   * The window as shown. The time axis refits when the filters change, so the
+   * window is trimmed to it, and dropped once it lies outside the axis.
+   */
+  const shownRange = useMemo(() => {
+    if (!range || !timeline || timeline.bars.length === 0) return null
+    const { domain } = timeline
+    // Trim it to the axis; a window that only touches the axis, or lies outside it, is dropped.
+    const fitted: TimeRange = [Math.max(range[0], domain[0]), Math.min(range[1], domain[1])]
+    if (fitted[1] - fitted[0] < MIN_SPAN) return null
+    return isFullRange(fitted, domain) ? null : fitted
+  }, [range, timeline])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])
-  /** Exchanges that pass the list's filters, whatever the timeline's window. */
-  const passing = useMemo(
-    () => new Set(grouping ? filterExchanges(grouping, filters).map((a) => a.exchange.index) : []),
-    [grouping, filters],
-  )
   const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
 
@@ -166,12 +181,18 @@ function App() {
         ) : trace.exchanges.length === 0 ? (
           <main className="px-4 py-12 text-center text-xs text-muted-foreground">This trace has no exchanges.</main>
         ) : (
-          <main className="min-h-0 flex-1 overflow-hidden">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ExchangeFilterBar
+              grouping={grouping}
+              filters={filters}
+              onFilters={setFilters}
+              matching={matching.length}
+            />
             <ResizablePanelGroup
               orientation="vertical"
               defaultLayout={timelineLayout.defaultLayout}
               onLayoutChanged={timelineLayout.onLayoutChanged}
-              className="h-full"
+              className="min-h-0 flex-1"
             >
               {showTimeline && timeline && (
                 <>
@@ -181,8 +202,7 @@ function App() {
                       grouping={grouping}
                       model={timeline}
                       cache={cache}
-                      passing={passing}
-                      range={range}
+                      range={shownRange}
                       onRange={setRange}
                       selected={selected}
                       onSelect={setSelected}
@@ -201,9 +221,8 @@ function App() {
                   <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
                     <ExchangeList
                       grouping={grouping}
-                      filters={filters}
-                      onFilters={setFilters}
-                      range={range}
+                      items={matching}
+                      range={shownRange}
                       onRange={setRange}
                       cache={cache}
                       selected={selected}

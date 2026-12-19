@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,8 @@ const GUTTER = 112
 /** Height of one lane of bars, in px. */
 const LANE = 16
 const OVERVIEW_HEIGHT = 44
+/** How far a level of the wave gives way to the curve that joins it to the next, in 1/1000 of the plot. */
+const EASE = 3
 
 const VENDOR_BAR: Record<Vendor | 'other', string> = {
   anthropic: 'bg-orange-500',
@@ -47,21 +49,36 @@ function failed(bar: TimelineBar): boolean {
 /** A closed area under a smooth curve through the points, in a 1000 x 100 box. */
 function wavePath(points: WavePoint[], level: (p: WavePoint) => number, range: TimeRange, yMax: number): string {
   const span = range[1] - range[0]
-  if (points.length === 0 || yMax <= 0 || span <= 0) return ''
-  const x = (p: WavePoint) => Number((((p.t - range[0]) / span) * 1000).toFixed(2))
+  if (points.length < 2 || yMax <= 0 || span <= 0) return ''
+  const x = (p: WavePoint) => ((p.t - range[0]) / span) * 1000
   const y = (p: WavePoint) => Number((100 - (level(p) / yMax) * 100).toFixed(2))
-  const first = points[0]
-  const last = points[points.length - 1]
-  let d = `M${x(first)},100 L${x(first)},${y(first)}`
-  for (let i = 1; i < points.length; i++) {
-    const mid = (x(points[i - 1]) + x(points[i])) / 2
-    d += ` C${mid},${y(points[i - 1])} ${mid},${y(points[i])} ${x(points[i])},${y(points[i])}`
+  const last = points.length - 2
+  let d = ''
+  let previous = { x: 0, y: 0 }
+  // Each pair of points is one level. A curve joins it to the next one, over at most a
+  // few px at the ends of the two levels, so a change stays where its call starts.
+  for (let i = 0; i <= last; i += 2) {
+    const ease = Math.min((x(points[i + 1]) - x(points[i])) / 4, EASE)
+    const from = Number((x(points[i]) + (i === 0 ? 0 : ease)).toFixed(2))
+    const to = Number((x(points[i + 1]) - (i === last ? 0 : ease)).toFixed(2))
+    const height = y(points[i])
+    if (i === 0) d = `M${from},100 L${from},${height}`
+    else {
+      const mid = (previous.x + from) / 2
+      d += ` C${mid},${previous.y} ${mid},${height} ${from},${height}`
+    }
+    d += ` L${to},${height}`
+    previous = { x: to, y: height }
   }
-  return `${d} L${x(last)},100 Z`
+  return `${d} L${previous.x},100 Z`
 }
 
-/** The cache wave: prompt size over time, split into cache read, cache write and uncached tokens. */
-function Wave({
+/**
+ * The cache wave: prompt size over time, split into cache read, cache write
+ * and uncached tokens. Memoized: its paths are long, and the timeline
+ * re-renders on every hover.
+ */
+const Wave = memo(function Wave({
   points,
   range,
   yMax,
@@ -84,7 +101,7 @@ function Wave({
       <path d={wavePath(points, (p) => p.read, range, yMax)} className="fill-emerald-500" />
     </svg>
   )
-}
+})
 
 function Tip({
   bar,
@@ -127,8 +144,8 @@ function Tip({
             .join(' · ')}
         </div>
       )}
-      {result &&
-        (result.stats.reported ? (
+      {call &&
+        (result ? (
           <div className="mt-1 border-t border-border pt-1">
             <div className="flex items-center gap-1.5">
               <CacheBar stats={result.stats} className="w-16" />
@@ -155,6 +172,8 @@ interface MainDrag {
   moved: boolean
   /** The bar under the pointer when the drag began; a click selects it. */
   index: number | null
+  /** The range dragged out so far, when selecting. */
+  selection: TimeRange | null
 }
 
 interface OverviewDrag {
@@ -168,10 +187,9 @@ interface OverviewDrag {
 
 interface TimelineProps {
   grouping: Grouping
+  /** Built from the exchanges that pass the filters. */
   model: TimelineModel
   cache: Map<number, CacheResult>
-  /** Exchanges that pass the list's filters; the rest are dimmed. */
-  passing: Set<number>
   /** The visible window; `null` shows the whole trace. */
   range: TimeRange | null
   onRange: (range: TimeRange | null) => void
@@ -179,7 +197,7 @@ interface TimelineProps {
   onSelect: (index: number) => void
 }
 
-export function Timeline({ grouping, model, cache, passing, range, onRange, selected, onSelect }: TimelineProps) {
+export function Timeline({ grouping, model, cache, range, onRange, selected, onSelect }: TimelineProps) {
   const { domain } = model
   const full = domain[1] - domain[0]
   const view = useMemo(() => (range ? clampRange(range, domain) : domain), [range, domain])
@@ -199,19 +217,53 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   /** The range being dragged out on the ruler (or with shift), before it becomes the window. */
   const [selection, setSelection] = useState<TimeRange | null>(null)
 
+  /** Nothing to draw: the plot is not mounted, so there is nothing to observe or listen on. */
+  const empty = model.bars.length === 0
+
+  /** The window waiting for the next frame: a drag or a wheel sends many per frame. */
+  const pending = useRef<{ frame: number; range: TimeRange | null } | null>(null)
+  /** What the native wheel listener reads; it is attached once. */
+  const live = useRef({ view, domain })
+  useLayoutEffect(() => {
+    // A window still waiting for its frame is newer than the one just rendered.
+    if (!pending.current || live.current.domain !== domain) live.current = { view, domain }
+  })
+
   const apply = useCallback(
     (next: TimeRange) => {
       const clamped = clampRange(next, domain)
-      onRange(isFullRange(clamped, domain) ? null : clamped)
+      // Later events in this frame build on this window, not on the one last rendered.
+      live.current = { view: clamped, domain }
+      const range = isFullRange(clamped, domain) ? null : clamped
+      if (pending.current) {
+        pending.current.range = range
+        return
+      }
+      const frame = requestAnimationFrame(() => {
+        const latest = pending.current
+        pending.current = null
+        if (latest) onRange(latest.range)
+      })
+      pending.current = { frame, range }
     },
     [domain, onRange],
   )
-
-  /** What the native wheel listener reads; it is attached once. */
-  const live = useRef({ view, domain, apply })
+  const applyRef = useRef(apply)
   useLayoutEffect(() => {
-    live.current = { view, domain, apply }
+    applyRef.current = apply
   })
+  useEffect(
+    () => () => {
+      if (pending.current) cancelAnimationFrame(pending.current.frame)
+    },
+    [],
+  )
+  /** Set the window at once, dropping any change still waiting for its frame. */
+  const reset = (next: TimeRange | null) => {
+    if (pending.current) cancelAnimationFrame(pending.current.frame)
+    pending.current = null
+    onRange(next)
+  }
 
   useLayoutEffect(() => {
     const plot = plotRef.current
@@ -220,7 +272,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const observer = new ResizeObserver(() => setPlotWidth(plot.clientWidth))
     observer.observe(plot)
     return () => observer.disconnect()
-  }, [])
+  }, [empty])
 
   // Wheel: sideways pans; with ctrl/cmd (or a pinch), or over the overview, it zooms.
   // A native listener, because React's wheel handler is passive and cannot stop the page zooming.
@@ -231,7 +283,8 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const onWheel = (e: WheelEvent) => {
       const rect = plotRef.current?.getBoundingClientRect()
       if (!rect || rect.width <= 0) return
-      const { view, domain, apply } = live.current
+      const { view, domain } = live.current
+      const apply = applyRef.current
       const length = view[1] - view[0]
       const overOverview = e.currentTarget === overview
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
@@ -250,7 +303,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       main.removeEventListener('wheel', onWheel)
       overview.removeEventListener('wheel', onWheel)
     }
-  }, [])
+  }, [empty])
 
   const inView = useMemo(() => model.bars.filter((b) => b.end >= view[0] && b.start <= view[1]), [model, view])
   const byTrack = useMemo(() => {
@@ -261,43 +314,46 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const summary = useMemo(
     () =>
       summariseCache(
-        inView.filter((b) => passing.has(b.item.exchange.index)).map((b) => b.item),
+        inView.map((b) => b.item),
         cache,
       ),
-    [inView, passing, cache],
+    [inView, cache],
   )
   /** Calls in the window that missed the cache, fully or partly. */
   const alerts = useMemo(
     () =>
       inView.filter((b) => {
         const verdict = cache.get(b.item.exchange.index)?.verdict
-        return passing.has(b.item.exchange.index) && (verdict === 'miss' || verdict === 'partial')
+        return verdict === 'miss' || verdict === 'partial'
       }),
-    [inView, passing, cache],
+    [inView, cache],
   )
   const wave = useMemo(
     () =>
       cacheWave(
         model.bars.flatMap((bar) => {
           const stats = cache.get(bar.item.exchange.index)?.stats
-          return stats?.reported && passing.has(bar.item.exchange.index)
-            ? [{ start: bar.start, end: bar.end, ...stats }]
-            : []
+          return stats?.reported ? [{ start: bar.start, end: bar.end, ...stats }] : []
         }),
       ),
-    [model, passing, cache],
+    [model, cache],
   )
 
-  const zoomBy = (factor: number) => apply(zoomRange(view, domain, factor, (view[0] + view[1]) / 2))
+  /** The window to build on in an event handler: the latest one, even if it is not rendered yet. */
+  const latest = () => (live.current.domain === domain ? live.current.view : view)
+  const zoomBy = (factor: number) => {
+    const now = latest()
+    apply(zoomRange(now, domain, factor, (now[0] + now[1]) / 2))
+  }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
     const key = e.key.toLowerCase()
     if (key === 'w' || key === '+' || key === '=') zoomBy(0.5)
     else if (key === 's' || key === '-') zoomBy(2)
-    else if (key === 'a' || key === 'arrowleft') apply(panRange(view, domain, -span * 0.2))
-    else if (key === 'd' || key === 'arrowright') apply(panRange(view, domain, span * 0.2))
-    else if (key === '0' || key === 'escape') onRange(null)
+    else if (key === 'a' || key === 'arrowleft') apply(panRange(latest(), domain, -(latest()[1] - latest()[0]) * 0.2))
+    else if (key === 'd' || key === 'arrowright') apply(panRange(latest(), domain, (latest()[1] - latest()[0]) * 0.2))
+    else if (key === '0' || key === 'escape') reset(null)
     else return
     e.preventDefault()
   }
@@ -315,10 +371,11 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     mainDrag.current = {
       kind: e.shiftKey || target.closest('[data-ruler]') ? 'select' : 'pan',
       x: e.clientX,
-      view,
+      view: latest(),
       rect,
       moved: false,
       index: bar ? Number(bar.getAttribute('data-index')) : null,
+      selection: null,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
     rootRef.current?.focus({ preventScroll: true })
@@ -362,7 +419,8 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       const at = (x: number) =>
         drag.view[0] +
         ((Math.min(drag.rect.right, Math.max(drag.rect.left, x)) - drag.rect.left) / drag.rect.width) * length
-      setSelection([Math.min(at(drag.x), at(e.clientX)), Math.max(at(drag.x), at(e.clientX))])
+      drag.selection = [Math.min(at(drag.x), at(e.clientX)), Math.max(at(drag.x), at(e.clientX))]
+      setSelection(drag.selection)
     }
   }
 
@@ -373,8 +431,8 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     if (!drag) return
     if (!drag.moved) {
       if (drag.index !== null) onSelect(drag.index)
-    } else if (drag.kind === 'select' && selection && selection[1] - selection[0] >= MIN_SPAN) {
-      apply(selection)
+    } else if (drag.kind === 'select' && drag.selection && drag.selection[1] - drag.selection[0] >= MIN_SPAN) {
+      apply(drag.selection)
     }
     setSelection(null)
   }
@@ -384,17 +442,16 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const rect = e.currentTarget.getBoundingClientRect()
     if (rect.width <= 0) return
     const t = domain[0] + ((e.clientX - rect.left) / rect.width) * full
-    const px = (time: number) => rect.left + ((time - domain[0]) / full) * rect.width
+    // The two handles sit just outside the window, so any press inside it moves it.
+    const edge = (e.target as Element).closest('[data-edge]')?.getAttribute('data-edge')
     const kind: OverviewDrag['kind'] = !range
       ? 'new'
-      : Math.abs(e.clientX - px(view[0])) <= 5
-        ? 'left'
-        : Math.abs(e.clientX - px(view[1])) <= 5
-          ? 'right'
-          : t > view[0] && t < view[1]
-            ? 'move'
-            : 'new'
-    overviewDrag.current = { kind, x: e.clientX, t, range: view, rect, moved: false }
+      : edge === 'left' || edge === 'right'
+        ? edge
+        : (e.target as Element).closest('[data-brush]') || (t >= view[0] && t <= view[1])
+          ? 'move'
+          : 'new'
+    overviewDrag.current = { kind, x: e.clientX, t, range: latest(), rect, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
     rootRef.current?.focus({ preventScroll: true })
   }
@@ -432,10 +489,10 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const ruler = ticks(view, domain[0], Math.max(2, Math.floor(plotWidth / 90)))
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
-  if (model.bars.length === 0) {
+  if (empty) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-        No exchange has a readable start time.
+        {model.untimed > 0 ? 'No exchange here has a readable start time.' : 'No exchanges match.'}
       </div>
     )
   }
@@ -533,7 +590,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
             title="Show the whole trace (0)"
             aria-label="Show the whole trace"
             disabled={!range}
-            onClick={() => onRange(null)}
+            onClick={() => reset(null)}
           >
             <Maximize2 />
           </Button>
@@ -556,7 +613,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
           onPointerMove={onOverviewMove}
           onPointerUp={onOverviewUp}
           onPointerCancel={onOverviewUp}
-          onDoubleClick={() => onRange(null)}
+          onDoubleClick={() => reset(null)}
           title="Drag to choose a window · drag the window to move it · double-click to reset"
         >
           <Wave points={wave.points} range={domain} yMax={wave.peak} className="opacity-30" />
@@ -568,7 +625,6 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                 className={cn(
                   'absolute h-[2px] min-w-px',
                   failed(bar) ? 'bg-red-500' : VENDOR_BAR[bar.item.call?.vendor ?? 'other'],
-                  !passing.has(bar.item.exchange.index) && 'opacity-20',
                 )}
                 style={{
                   left: `${left}%`,
@@ -590,11 +646,12 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                 style={{ width: `${100 - overviewPct(view[1])}%` }}
               />
               <div
-                className="absolute inset-y-0 min-w-[3px] cursor-grab border-x-2 border-primary bg-primary/10"
+                data-brush
+                className="absolute inset-y-0 min-w-[6px] cursor-grab border-x-2 border-primary bg-primary/10"
                 style={{ left: `${overviewPct(view[0])}%`, width: `${overviewPct(view[1]) - overviewPct(view[0])}%` }}
               >
-                <span className="absolute inset-y-0 -left-1.5 w-2.5 cursor-ew-resize" />
-                <span className="absolute inset-y-0 -right-1.5 w-2.5 cursor-ew-resize" />
+                <span data-edge="left" className="absolute inset-y-0 -left-2 w-2 cursor-ew-resize" />
+                <span data-edge="right" className="absolute inset-y-0 -right-2 w-2 cursor-ew-resize" />
               </div>
             </>
           )}
@@ -688,8 +745,8 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                   const result = cache.get(exchange.index)
                   const left = pct(bar.start)
                   const width = pct(bar.end) - left
-                  const wait =
-                    bar.end > bar.start ? (((bar.firstByte ?? bar.end) - bar.start) / (bar.end - bar.start)) * 100 : 100
+                  // A share of the bar as drawn, which is clipped when it runs far out of the window.
+                  const wait = width > 0 ? ((pct(bar.firstByte ?? bar.end) - left) / width) * 100 : 100
                   const color = VENDOR_BAR[call?.vendor ?? 'other']
                   return (
                     <div
@@ -697,7 +754,6 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                       data-index={exchange.index}
                       className={cn(
                         'absolute flex h-3 min-w-[3px] cursor-pointer overflow-hidden',
-                        !passing.has(exchange.index) && 'opacity-20',
                         failed(bar) && 'outline outline-1 outline-red-500',
                         selected === exchange.index && 'z-10 ring-2 ring-foreground',
                         hover === exchange.index && selected !== exchange.index && 'ring-1 ring-foreground/60',

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { JsonViewer } from '@/components/JsonViewer'
@@ -231,7 +231,8 @@ function ToolsView({ call }: { call: ModelCall }) {
   )
 }
 
-export function ExchangeDetail({
+/** Memoized: the app re-renders on every frame of a timeline drag, and a reply is costly to render. */
+export const ExchangeDetail = memo(function ExchangeDetail({
   exchange,
   call,
   cache,
@@ -365,4 +366,4 @@ export function ExchangeDetail({
       </Tabs>
     </div>
   )
-}
+})

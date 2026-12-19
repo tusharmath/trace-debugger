@@ -6,7 +6,8 @@
 
 import { formatMs } from './exchange'
 import type { AnalysedExchange, Grouping } from './group'
-import type { ModelCall } from './vendors'
+import type { TraceMessage } from '@/types/trace'
+import type { ModelCall, Vendor } from './vendors'
 
 export interface CacheStats {
   /** All prompt tokens: read + write + uncached. */
@@ -24,7 +25,7 @@ export interface CacheStats {
 }
 
 /**
- * - `hit`: read what the previous call of the thread left in the cache.
+ * - `hit`: read what the call it continues left in the cache.
  * - `partial`: read only part of it; the prompt prefix changed.
  * - `miss`: read nothing although the previous call left a cache.
  * - `cold`: nothing to read yet (first call, or the previous one cached nothing).
@@ -34,9 +35,9 @@ export type CacheVerdict = 'hit' | 'partial' | 'miss' | 'cold'
 export interface CacheResult {
   stats: CacheStats
   verdict: CacheVerdict
-  /** Tokens the previous call of the thread left in the cache (its read + write). */
+  /** Tokens the call this one continues left in the cache. */
   expected: number
-  /** Ms between the end of the previous call of the thread and this call's start. */
+  /** Ms between the end of the call this one continues and this call's start. */
   idleMs: number | null
 }
 
@@ -68,26 +69,80 @@ function timeOf(iso: string): number | null {
   return Number.isFinite(t) ? t : null
 }
 
+/** Providers cache nothing below this many prompt tokens. */
+const MIN_CACHEABLE = 1024
+
 /**
- * Calls that share a cache: same conversation, model and tool set. A
- * sub-agent runs in its parent's session with other tools and its own
- * prompt, so it is a thread of its own.
+ * A cheap identity of a message for prefix matching: its role, the length
+ * and both ends of its text, and its tool calls. Not the text itself: a
+ * long session would hold every history once per call.
  */
-function threadKey(group: string, call: ModelCall): string {
-  return `${group}\u0000${call.model ?? ''}\u0000${call.tools.map((t) => t.name).join(',')}`
+function fingerprint(m: TraceMessage): string {
+  const text = m.contentText
+  const calls = m.toolCalls.map((c) => `${c.name}(${c.id ?? ''})`).join(',')
+  return `${m.role}\u0000${text.length}\u0000${text.slice(0, 32)}\u0000${text.slice(-32)}\u0000${calls}`
 }
 
-/** The cache result of every model call that reports its prompt size, by exchange index. */
+function isPrefix(prefix: string[], of: string[]): boolean {
+  if (prefix.length === 0 || prefix.length > of.length) return false
+  return prefix.every((s, i) => s === of[i])
+}
+
+interface Judged {
+  /** The first user message: what tells one conversation thread from a sub-agent's. */
+  opening: string | undefined
+  vendor: Vendor
+  model: string | undefined
+  prints: string[]
+  stats: CacheStats
+  end: number | null
+}
+
+/**
+ * The cache result of every model call that reports cache counters, by
+ * exchange index. A call without counters gets no result: nothing is known
+ * about it, so it is neither judged nor used to judge the next call.
+ *
+ * A call is judged against the call it continues: the latest call of the
+ * same conversation and model that had finished when this one started and
+ * whose messages are a prefix of this one's. So a sub-agent, or one of two
+ * parallel branches, is compared with its own history only. When no call
+ * is a prefix but one opens with the same user message, the thread's
+ * earlier text was rewritten, and the call is judged against that one.
+ */
 export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
   const out = new Map<number, CacheResult>()
-  const previous = new Map<string, { stats: CacheStats; end: number | null }>()
+  const judged = new Map<string, Judged[]>()
   for (const { exchange, call } of grouping.ordered) {
     const stats = cacheStats(call)
-    if (!call || !stats) continue
-    const key = threadKey(grouping.groupOf.get(exchange.index) ?? '', call)
-    const prev = previous.get(key)
+    if (!call || !stats || !stats.reported) continue
+    const group = grouping.groupOf.get(exchange.index) ?? ''
+    const earlier = judged.get(group) ?? []
+    const prints = call.messages.map(fingerprint)
     const start = timeOf(exchange.started_at)
-    const expected = prev ? prev.stats.read + prev.stats.write : 0
+    const opening = prints[call.messages.findIndex((m) => m.role === 'user')]
+    let prev: Judged | undefined
+    /** A call of the same thread that this one does not extend: its earlier text was changed. */
+    let rewritten: Judged | undefined
+    for (let i = earlier.length - 1; i >= 0 && !prev; i--) {
+      const candidate = earlier[i]
+      const finished = candidate.end === null || start === null || candidate.end <= start
+      if (!finished || candidate.model !== call.model) continue
+      if (isPrefix(candidate.prints, prints)) prev = candidate
+      else if (!rewritten && opening !== undefined && candidate.opening === opening) rewritten = candidate
+    }
+    // A changed system prompt or an edited history breaks the prefix, and with it the cache.
+    // That is a miss to report, not a cold start: judge against the thread's latest call.
+    prev ??= rewritten
+    // Anthropic reports what a call wrote to the cache. The other formats do not, but cache a
+    // prompt on their own once it is long enough, so the whole previous prompt is expected back.
+    const expected = !prev
+      ? 0
+      : prev.vendor === 'anthropic' || prev.stats.write > 0
+        ? prev.stats.read + prev.stats.write
+        : prev.stats.prompt >= MIN_CACHEABLE
+          ? prev.stats.prompt
+          : 0
     const verdict: CacheVerdict =
       expected === 0
         ? stats.read > 0
@@ -104,13 +159,21 @@ export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
       expected,
       idleMs: prev && prev.end !== null && start !== null ? Math.max(0, start - prev.end) : null,
     })
-    previous.set(key, { stats, end: start === null ? null : start + exchange.duration_ms })
+    earlier.push({
+      opening,
+      vendor: call.vendor,
+      model: call.model,
+      prints,
+      stats,
+      end: start === null ? null : start + exchange.duration_ms,
+    })
+    judged.set(group, earlier)
   }
   return out
 }
 
 export interface CacheSummary {
-  /** Calls that report their prompt size. */
+  /** Calls that report cache counters. */
   calls: number
   prompt: number
   read: number

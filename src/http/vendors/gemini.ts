@@ -93,7 +93,8 @@ function usage(u: JsonValue | undefined): ModelCall['usage'] {
     input: num(u.promptTokenCount ?? u.prompt_token_count),
     output: num(u.candidatesTokenCount ?? u.candidates_token_count),
     total: num(u.totalTokenCount ?? u.total_token_count),
-    cacheRead: num(u.cachedContentTokenCount ?? u.cached_content_token_count),
+    // Google's JSON leaves out a field whose value is zero, so no counter means nothing was read.
+    cacheRead: num(u.cachedContentTokenCount ?? u.cached_content_token_count) ?? 0,
   }
 }
 
