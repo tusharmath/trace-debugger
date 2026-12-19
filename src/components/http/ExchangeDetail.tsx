@@ -161,9 +161,12 @@ function ResponseView({
           </Section>
         </>
       ) : (
-        <div className="text-xs text-muted-foreground">
-          No response: the request failed before response headers arrived.
-        </div>
+        // A model call already says why there is no response in its reply note.
+        !call?.replyNote && (
+          <div className="text-xs text-muted-foreground">
+            No response: the request failed before response headers arrived.
+          </div>
+        )
       )}
     </div>
   )
@@ -283,7 +286,14 @@ export function ExchangeDetail({
               value={value}
               className="h-full rounded-none border-r border-border px-3 text-xs data-[state=active]:bg-background data-[state=active]:shadow-none"
             >
-              {label}
+              {/* The reply is out of sight by default, so flag the tab when the call has no readable reply. */}
+              {value === 'response' && call?.replyNote ? (
+                <span className="text-amber-700 dark:text-amber-300" title={call.replyNote}>
+                  {label}
+                </span>
+              ) : (
+                label
+              )}
             </TabsTrigger>
           ))}
         </TabsList>
