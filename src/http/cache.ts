@@ -217,3 +217,35 @@ export function describeVerdict(result: CacheResult): string {
       return `cache miss: ${expected} cached tokens were not read${idle}`
   }
 }
+
+/**
+ * One request as a candle of the token chart. The body is what was read
+ * from the cache; the wick above it is the rest of the prompt (written to
+ * the cache, then uncached). `missed` is what the call should have read on
+ * top of that and did not: the hollow part of a miss.
+ */
+export interface Candle {
+  prompt: number
+  read: number
+  write: number
+  uncached: number
+  missed: number
+  /** `null` when the reply has no cache counters: only the prompt size is known. */
+  verdict: CacheVerdict | null
+}
+
+/** The candle of a model call, or `null` when it reports no prompt size. */
+export function cacheCandle(call: ModelCall | null, result: CacheResult | undefined): Candle | null {
+  const stats = result?.stats ?? cacheStats(call)
+  if (!stats) return null
+  if (!result) return { prompt: stats.prompt, read: 0, write: 0, uncached: stats.prompt, missed: 0, verdict: null }
+  const short = result.verdict === 'miss' || result.verdict === 'partial'
+  return {
+    prompt: stats.prompt,
+    read: stats.read,
+    write: stats.write,
+    uncached: stats.uncached,
+    missed: short ? Math.max(0, result.expected - stats.read) : 0,
+    verdict: result.verdict,
+  }
+}

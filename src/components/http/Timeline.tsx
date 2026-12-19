@@ -4,22 +4,22 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { formatTokens } from '@/lib/tokens'
-import { describeVerdict, summariseCache, type CacheResult } from '@/http/cache'
+import { cacheCandle, describeVerdict, summariseCache, type Candle, type CacheResult } from '@/http/cache'
 import { formatMs, parseUrl } from '@/http/exchange'
 import type { Grouping } from '@/http/group'
 import {
-  cacheWave,
   clampRange,
   formatOffset,
   isFullRange,
   MIN_SPAN,
   panRange,
   ticks,
+  niceCeil,
+  placeCandles,
   zoomRange,
   type TimelineBar,
   type TimelineModel,
   type TimeRange,
-  type WavePoint,
 } from '@/http/timeline'
 import type { Vendor } from '@/http/vendors'
 import { CacheBar } from './CacheBar'
@@ -30,9 +30,9 @@ const GUTTER = 112
 /** Height of one lane of bars, in px. */
 const LANE = 16
 const OVERVIEW_HEIGHT = 44
-/** How far a level of the wave gives way to the curve that joins it to the next, in 1/1000 of the plot. */
-const EASE = 3
-
+/** The narrowest and the widest a candle is drawn, in px. */
+const CANDLE_MIN = 5
+const CANDLE_MAX = 11
 const VENDOR_BAR: Record<Vendor | 'other', string> = {
   anthropic: 'bg-orange-500',
   'openai-responses': 'bg-emerald-600',
@@ -46,60 +46,50 @@ function failed(bar: TimelineBar): boolean {
   return exchange.outcome !== 'complete' || (exchange.response?.status ?? 0) >= 400
 }
 
-/** A closed area under a smooth curve through the points, in a 1000 x 100 box. */
-function wavePath(points: WavePoint[], level: (p: WavePoint) => number, range: TimeRange, yMax: number): string {
-  const span = range[1] - range[0]
-  if (points.length < 2 || yMax <= 0 || span <= 0) return ''
-  const x = (p: WavePoint) => ((p.t - range[0]) / span) * 1000
-  const y = (p: WavePoint) => Number((100 - (level(p) / yMax) * 100).toFixed(2))
-  const last = points.length - 2
-  let d = ''
-  let previous = { x: 0, y: 0 }
-  // Each pair of points is one level. A curve joins it to the next one, over at most a
-  // few px at the ends of the two levels, so a change stays where its call starts.
-  for (let i = 0; i <= last; i += 2) {
-    const ease = Math.min((x(points[i + 1]) - x(points[i])) / 4, EASE)
-    const from = Number((x(points[i]) + (i === 0 ? 0 : ease)).toFixed(2))
-    const to = Number((x(points[i + 1]) - (i === last ? 0 : ease)).toFixed(2))
-    const height = y(points[i])
-    if (i === 0) d = `M${from},100 L${from},${height}`
-    else {
-      const mid = (previous.x + from) / 2
-      d += ` C${mid},${previous.y} ${mid},${height} ${from},${height}`
-    }
-    d += ` L${to},${height}`
-    previous = { x: to, y: height }
-  }
-  return `${d} L${previous.x},100 Z`
+/** The share of the token axis a count takes, as a CSS height. */
+function share(tokens: number, scale: number): string {
+  return `${Math.min(100, (tokens / scale) * 100)}%`
 }
 
 /**
- * The cache wave: prompt size over time, split into cache read, cache write
- * and uncached tokens. Memoized: its paths are long, and the timeline
- * re-renders on every hover.
+ * One request as a candle on the token axis. The solid body is what it read
+ * from the cache. The thin wick above is the rest of its prompt: written to
+ * the cache (amber), then uncached (red). A hollow red box is what it should
+ * have read and did not: the mark of a miss. Memoized: the timeline
+ * re-renders on every frame of a drag.
  */
-const Wave = memo(function Wave({
-  points,
-  range,
-  yMax,
-  className,
-}: {
-  points: WavePoint[]
-  range: TimeRange
-  yMax: number
-  className?: string
-}) {
+const CandleShape = memo(function CandleShape({ candle, scale }: { candle: Candle; scale: number }) {
+  const rest = candle.prompt - candle.read
   return (
-    <svg
-      viewBox="0 0 1000 100"
-      preserveAspectRatio="none"
-      className={cn('pointer-events-none absolute inset-0 size-full', className)}
-      aria-hidden
-    >
-      <path d={wavePath(points, (p) => p.prompt, range, yMax)} className="fill-rose-500/70" />
-      <path d={wavePath(points, (p) => p.cached, range, yMax)} className="fill-amber-500" />
-      <path d={wavePath(points, (p) => p.read, range, yMax)} className="fill-emerald-500" />
-    </svg>
+    <>
+      {candle.missed > 0 && (
+        <span
+          className="absolute inset-x-0 border border-red-500 bg-red-500/20"
+          style={{ bottom: share(candle.read, scale), height: share(candle.missed, scale) }}
+        />
+      )}
+      {rest > 0 && (
+        <span
+          className="absolute left-1/2 flex w-[3px] -translate-x-1/2 flex-col-reverse"
+          style={{ bottom: share(candle.read, scale), height: share(rest, scale) }}
+        >
+          {candle.verdict === null ? (
+            <span className="flex-1 bg-zinc-400 dark:bg-zinc-500" />
+          ) : (
+            <>
+              <span className="bg-amber-500" style={{ flexGrow: candle.write }} />
+              <span className="bg-rose-500" style={{ flexGrow: candle.uncached }} />
+            </>
+          )}
+        </span>
+      )}
+      {candle.read > 0 && (
+        <span
+          className="absolute inset-x-0 bottom-0 min-h-px bg-emerald-500"
+          style={{ height: share(candle.read, scale) }}
+        />
+      )}
+    </>
   )
 })
 
@@ -328,16 +318,18 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
       }),
     [inView, cache],
   )
-  const wave = useMemo(
-    () =>
-      cacheWave(
-        model.bars.flatMap((bar) => {
-          const stats = cache.get(bar.item.exchange.index)?.stats
-          return stats?.reported ? [{ start: bar.start, end: bar.end, ...stats }] : []
-        }),
-      ),
-    [model, cache],
-  )
+  /** Every model call that reports its prompt size, as a candle; and the top of the token axis. */
+  const candles = useMemo(() => {
+    const byIndex = new Map<number, Candle>()
+    let peak = 0
+    for (const bar of model.bars) {
+      const candle = cacheCandle(bar.item.call, cache.get(bar.item.exchange.index))
+      if (!candle) continue
+      byIndex.set(bar.item.exchange.index, candle)
+      peak = Math.max(peak, candle.prompt)
+    }
+    return { byIndex, scale: niceCeil(peak) }
+  }, [model, cache])
 
   /** The window to build on in an event handler: the latest one, even if it is not rendered yet. */
   const latest = () => (live.current.domain === domain ? live.current.view : view)
@@ -487,6 +479,15 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
   const pct = (t: number) => ((Math.min(view[1] + span, Math.max(view[0] - span, t)) - view[0]) / span) * 100
   const overviewPct = (t: number) => ((t - domain[0]) / full) * 100
   const ruler = ticks(view, domain[0], Math.max(2, Math.floor(plotWidth / 90)))
+  /** The candles of the requests in the window, with their place in the plot in px. */
+  const withCandle = inView.flatMap((bar) => {
+    const candle = candles.byIndex.get(bar.item.exchange.index)
+    return candle ? [{ bar, candle }] : []
+  })
+  const placed = placeCandles(
+    withCandle.map(({ bar }) => [(pct(bar.start) / 100) * plotWidth, (pct(bar.end) / 100) * plotWidth]),
+    { min: CANDLE_MIN, max: CANDLE_MAX },
+  ).map((place, i) => ({ ...place, index: withCandle[i].bar.item.exchange.index, candle: withCandle[i].candle }))
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
   if (empty) {
@@ -616,7 +617,27 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
           onDoubleClick={() => reset(null)}
           title="Drag to choose a window · drag the window to move it · double-click to reset"
         >
-          <Wave points={wave.points} range={domain} yMax={wave.peak} className="opacity-30" />
+          {model.bars.map((bar) => {
+            const candle = candles.byIndex.get(bar.item.exchange.index)
+            if (!candle) return null
+            const left = overviewPct(bar.start)
+            return (
+              <span
+                key={bar.item.exchange.index}
+                className={cn(
+                  'absolute bottom-0 flex flex-col-reverse opacity-60',
+                  candle.verdict === null ? 'bg-zinc-500' : 'bg-rose-500',
+                )}
+                style={{
+                  left: `${left}%`,
+                  width: 2,
+                  height: share(candle.prompt, candles.scale),
+                }}
+              >
+                <span className="bg-emerald-500" style={{ height: `${(candle.read / candle.prompt) * 100}%` }} />
+              </span>
+            )
+          })}
           {model.bars.map((bar) => {
             const left = overviewPct(bar.start)
             return (
@@ -658,7 +679,7 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
         </div>
       </div>
 
-      {/* The window: ruler, cache wave and one track per conversation. */}
+      {/* The window: ruler, token chart and one track per conversation. */}
       <div
         ref={mainRef}
         className="relative min-h-0 flex-1 cursor-grab touch-none select-none data-[dragging=true]:cursor-grabbing"
@@ -687,41 +708,48 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
             </div>
           </div>
 
-          <div className="sticky top-5 z-20 flex h-12 border-b border-border bg-background">
+          {/* Token chart: one candle per request, standing where the request starts. */}
+          <div className="sticky top-5 z-20 flex h-24 border-b border-border bg-background">
             <div
-              className="flex shrink-0 flex-col justify-center border-r border-border px-1.5 font-mono text-[10px]"
+              className="flex shrink-0 flex-col justify-between border-r border-border px-1.5 py-0.5 font-mono text-[10px]"
               style={{ width: GUTTER }}
+              title={
+                'Prompt tokens per request.\n' +
+                'Solid green: read from the cache. Thin amber: written to the cache. Thin red: uncached.\n' +
+                'Hollow red box: tokens the request should have read from the cache and did not (a miss).'
+              }
             >
-              <span>cache</span>
-              <span
-                className="truncate text-muted-foreground"
-                title="The most prompt tokens in flight at once: the top of the wave"
-              >
-                {wave.peak > 0 ? `peak ${formatTokens(wave.peak)}` : 'not reported'}
+              <span className="text-right text-muted-foreground tabular-nums">{formatTokens(candles.scale)}</span>
+              <span>
+                tokens
+                <span className="block text-muted-foreground">per request</span>
               </span>
+              <span className="text-right text-muted-foreground tabular-nums">0</span>
             </div>
             <div className="relative min-w-0 flex-1 overflow-hidden">
-              {wave.points.length === 0 ? (
-                <span className="absolute inset-0 flex items-center px-2 font-mono text-[10px] text-muted-foreground">
-                  No model call here reports cache counters.
+              <span className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
+              <span className="pointer-events-none absolute top-1/2 left-1 font-mono text-[9px] leading-3 text-muted-foreground">
+                {formatTokens(candles.scale / 2)}
+              </span>
+              {candles.byIndex.size === 0 && (
+                <span className="absolute inset-0 flex items-center justify-center font-mono text-[10px] text-muted-foreground">
+                  No model call here reports its tokens.
                 </span>
-              ) : (
-                <Wave points={wave.points} range={view} yMax={wave.peak} />
               )}
-              {alerts.map((bar) => {
-                const result = cache.get(bar.item.exchange.index)!
-                return (
-                  <span
-                    key={bar.item.exchange.index}
-                    data-index={bar.item.exchange.index}
-                    className={cn(
-                      'absolute top-0 h-full w-[7px] -translate-x-1/2 cursor-pointer border-x-[3px] border-transparent bg-clip-content',
-                      result.verdict === 'miss' ? 'bg-red-600' : 'bg-amber-600',
-                    )}
-                    style={{ left: `${pct(bar.start)}%` }}
-                  />
-                )
-              })}
+              {placed.map(({ index, candle, left, width }) => (
+                <span
+                  key={index}
+                  data-index={index}
+                  className={cn(
+                    'absolute inset-y-0 cursor-pointer',
+                    selected === index && 'z-10 bg-foreground/15 outline outline-1 outline-foreground/60',
+                    hover === index && selected !== index && 'bg-foreground/10',
+                  )}
+                  style={{ left, width }}
+                >
+                  <CandleShape candle={candle} scale={candles.scale} />
+                </span>
+              ))}
             </div>
           </div>
 
