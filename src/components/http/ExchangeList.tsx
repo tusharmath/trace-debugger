@@ -82,7 +82,12 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
           </select>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <ToggleGroup type="multiple" value={filters.vendors} onValueChange={(v) => onFilters({ ...filters, vendors: v })} className="gap-0 rounded-none">
+          <ToggleGroup
+            type="multiple"
+            value={filters.vendors}
+            onValueChange={(v) => onFilters({ ...filters, vendors: v })}
+            className="gap-0 rounded-none"
+          >
             {VENDORS.map((v) => (
               <ToggleGroupItem
                 key={v}
@@ -94,9 +99,18 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <ToggleGroup type="multiple" value={filters.outcomes} onValueChange={(v) => onFilters({ ...filters, outcomes: v })} className="gap-0 rounded-none">
+          <ToggleGroup
+            type="multiple"
+            value={filters.outcomes}
+            onValueChange={(v) => onFilters({ ...filters, outcomes: v })}
+            className="gap-0 rounded-none"
+          >
             {OUTCOMES.map((o) => (
-              <ToggleGroupItem key={o} value={o} className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]">
+              <ToggleGroupItem
+                key={o}
+                value={o}
+                className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]"
+              >
                 {o}
                 {outcomeCounts.get(o) ? <span className="text-muted-foreground"> {outcomeCounts.get(o)}</span> : null}
               </ToggleGroupItem>
@@ -118,7 +132,9 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
         <span className="text-right">size</span>
       </div>
       <div role="listbox" aria-label="Exchanges" className="min-h-0 flex-1 overflow-y-auto">
-        {visible.length === 0 && <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>}
+        {visible.length === 0 && (
+          <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>
+        )}
         {visible.map(({ exchange, call }) => {
           const { host, pathAndQuery } = parseUrl(exchange.url)
           const size = exchange.sizes.request + (exchange.sizes.response ?? 0)
@@ -148,7 +164,9 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               </span>
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(ttfb(exchange))}</span>
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(exchange.duration_ms)}</span>
-              <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">{formatBytes(size)}</span>
+              <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">
+                {formatBytes(size)}
+              </span>
             </div>
           )
         })}

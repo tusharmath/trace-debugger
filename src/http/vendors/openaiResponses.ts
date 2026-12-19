@@ -27,14 +27,20 @@ function partsText(content: JsonValue | undefined): string {
   if (typeof content === 'string') return content
   return arr(content)
     .map((p) =>
-      isObject(p) && (p.type === 'input_text' || p.type === 'output_text' || p.type === 'text') ? (str(p.text) ?? '') : isObject(p) && p.type === 'refusal' ? (str(p.refusal) ?? '') : '',
+      isObject(p) && (p.type === 'input_text' || p.type === 'output_text' || p.type === 'text')
+        ? (str(p.text) ?? '')
+        : isObject(p) && p.type === 'refusal'
+          ? (str(p.refusal) ?? '')
+          : '',
     )
     .filter((t) => t !== '')
     .join('\n')
 }
 
 function reasoningText(item: JsonObject): string {
-  const summary = arr(item.summary).map((s) => (isObject(s) ? (str(s.text) ?? '') : '')).join('\n')
+  const summary = arr(item.summary)
+    .map((s) => (isObject(s) ? (str(s.text) ?? '') : ''))
+    .join('\n')
   return summary || partsText(item.content) || (item.encrypted_content ? '[encrypted reasoning]' : '')
 }
 
@@ -49,23 +55,47 @@ function call(item: JsonObject): ToolCall {
 }
 
 /** Output items that are tool calls; only these carry a meaningful `name`. */
-export const CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'local_shell_call', 'web_search_call', 'mcp_call'])
+export const CALL_TYPES = new Set([
+  'function_call',
+  'custom_tool_call',
+  'local_shell_call',
+  'web_search_call',
+  'mcp_call',
+])
 const OUTPUT_TYPES = new Set(['function_call_output', 'custom_tool_call_output', 'local_shell_call_output'])
 
 function tools(body: JsonObject): ToolDefinition[] {
   return arr(body.tools).flatMap((t) =>
-    isObject(t) ? [{ name: str(t.name) ?? str(t.type) ?? '?', description: str(t.description), parameters: t.parameters ?? t.format }] : [],
+    isObject(t)
+      ? [
+          {
+            name: str(t.name) ?? str(t.type) ?? '?',
+            description: str(t.description),
+            parameters: t.parameters ?? t.format,
+          },
+        ]
+      : [],
   )
 }
 
 function responsesUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.input_tokens_details) ? u.input_tokens_details : {}
-  return { input: num(u.input_tokens), output: num(u.output_tokens), total: num(u.total_tokens), cacheRead: num(details.cached_tokens) }
+  return {
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    total: num(u.total_tokens),
+    cacheRead: num(details.cached_tokens),
+  }
 }
 
 /** Items to messages: a message item is one message; calls, outputs and reasoning join their neighbours. */
-function itemsToMessages(items: JsonValue[], ctx: MessageContext, prefix: string, results: Map<string, { value: JsonValue; error: boolean }>) {
+function itemsToMessages(
+  items: JsonValue[],
+  ctx: MessageContext,
+  prefix: string,
+  results: Map<string, { value: JsonValue; error: boolean }>,
+) {
   const messages: TraceMessage[] = []
   let pendingAssistant: { toolCalls: ToolCall[]; events: TraceEvent[]; raws: JsonValue[] } | null = null
   const flush = (key: string) => {
@@ -85,7 +115,9 @@ function itemsToMessages(items: JsonValue[], ctx: MessageContext, prefix: string
   items.forEach((item, i) => {
     if (typeof item === 'string') {
       flush(`${prefix}${i}a`)
-      messages.push(makeMessage(ctx, `${prefix}${i}`, { role: 'user', content: item, text: item, raw: { input: item } }))
+      messages.push(
+        makeMessage(ctx, `${prefix}${i}`, { role: 'user', content: item, text: item, raw: { input: item } }),
+      )
       return
     }
     if (!isObject(item)) return
@@ -97,12 +129,21 @@ function itemsToMessages(items: JsonValue[], ctx: MessageContext, prefix: string
         const p: { toolCalls: ToolCall[]; events: TraceEvent[] } = pendingAssistant
         pendingAssistant = null
         messages.push(
-          makeMessage(ctx, `${prefix}${i}`, { role, content: item.content, text: partsText(item.content), toolCalls: p.toolCalls, events: p.events, raw: item }),
+          makeMessage(ctx, `${prefix}${i}`, {
+            role,
+            content: item.content,
+            text: partsText(item.content),
+            toolCalls: p.toolCalls,
+            events: p.events,
+            raw: item,
+          }),
         )
         return
       }
       flush(`${prefix}${i}a`)
-      messages.push(makeMessage(ctx, `${prefix}${i}`, { role, content: item.content, text: partsText(item.content), raw: item }))
+      messages.push(
+        makeMessage(ctx, `${prefix}${i}`, { role, content: item.content, text: partsText(item.content), raw: item }),
+      )
     } else if (CALL_TYPES.has(type) || type === 'reasoning') {
       pendingAssistant ??= { toolCalls: [], events: [], raws: [] }
       pendingAssistant.raws.push(item)
@@ -135,7 +176,10 @@ export function responsesRequest(body: JsonObject, ctx: MessageContext) {
   const results = new Map<string, { value: JsonValue; error: boolean }>()
   const messages: TraceMessage[] = []
   const instructions = str(body.instructions)
-  if (instructions) messages.push(makeMessage(ctx, 'system', { role: 'system', content: instructions, text: instructions, raw: { instructions } }))
+  if (instructions)
+    messages.push(
+      makeMessage(ctx, 'system', { role: 'system', content: instructions, text: instructions, raw: { instructions } }),
+    )
   const input = typeof body.input === 'string' ? [body.input] : arr(body.input)
   messages.push(...itemsToMessages(input, ctx, 'm', results))
   return { model: str(body.model), messages: chain(messages), tools: tools(body), results }
@@ -148,8 +192,12 @@ function replyFromResponse(response: JsonObject, ctx: MessageContext, errors: st
     .filter((o) => isObject(o) && o.type === 'message')
     .map((o) => partsText((o as JsonObject).content))
     .join('\n')
-  const toolCalls = output.filter((o): o is JsonObject => isObject(o) && CALL_TYPES.has(str(o.type) ?? '')).map((o) => ({ ...call(o), status: 'pending' as const }))
-  const events = output.filter((o): o is JsonObject => isObject(o) && o.type === 'reasoning').map((o) => reasoningEvent(reasoningText(o), o))
+  const toolCalls = output
+    .filter((o): o is JsonObject => isObject(o) && CALL_TYPES.has(str(o.type) ?? ''))
+    .map((o) => ({ ...call(o), status: 'pending' as const }))
+  const events = output
+    .filter((o): o is JsonObject => isObject(o) && o.type === 'reasoning')
+    .map((o) => reasoningEvent(reasoningText(o), o))
   const tokens = responsesUsage(response.usage)
   const incomplete = isObject(response.incomplete_details) ? str(response.incomplete_details.reason) : undefined
   const stopReason = incomplete ?? (toolCalls.length > 0 ? 'tool_calls' : str(response.status))
@@ -237,7 +285,9 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
         const item = itemAt(outputIndex)
         const summary = Array.isArray(item.summary) ? item.summary : (item.summary = [])
         const i = num(data.summary_index) ?? Math.max(0, summary.length - 1)
-        const part = isObject(summary[i]) ? (summary[i] as JsonObject) : (summary[i] = { type: 'summary_text', text: '' })
+        const part = isObject(summary[i])
+          ? (summary[i] as JsonObject)
+          : (summary[i] = { type: 'summary_text', text: '' })
         append(part, 'text', str(data.delta))
         break
       }
@@ -262,7 +312,11 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
   return { ...built, stopReason: undefined }
 }
 
-export function responsesReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
+export function responsesReply(
+  body: JsonValue | undefined,
+  events: SseEvent[] | null,
+  ctx: MessageContext,
+): Partial<ModelCall> {
   if (events) return replyFromStream(events, ctx)
   if (isObject(body) && Array.isArray(body.output)) return replyFromResponse(body, ctx)
   const note = errorNote(body)

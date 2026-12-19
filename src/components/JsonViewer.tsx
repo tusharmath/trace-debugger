@@ -48,9 +48,7 @@ function JsonNode({
   const [open, setOpen] = useState(defaultOpen && size <= AUTO_EXPAND_LIMIT)
   const entries = useMemo<[string, JsonValue][]>(() => {
     if (!isComplex) return []
-    return Array.isArray(value)
-      ? value.map((v, i) => [String(i), v] as [string, JsonValue])
-      : Object.entries(value)
+    return Array.isArray(value) ? value.map((v, i) => [String(i), v] as [string, JsonValue]) : Object.entries(value)
   }, [value, isComplex])
 
   const indent = { paddingLeft: `${depth * 14}px` }
@@ -77,18 +75,18 @@ function JsonNode({
       >
         <span className="w-3.5 shrink-0 text-muted-foreground">
           {entries.length > 0 ? (
-            open ? <ChevronDown className="mt-0.5 size-3.5" /> : <ChevronRight className="mt-0.5 size-3.5" />
+            open ? (
+              <ChevronDown className="mt-0.5 size-3.5" />
+            ) : (
+              <ChevronRight className="mt-0.5 size-3.5" />
+            )
           ) : null}
         </span>
         {name !== null && <span className="shrink-0 text-sky-800 dark:text-sky-300">{name}:</span>}
-        <span className="text-muted-foreground">
-          {open ? bracket : previewValue(value)}
-        </span>
+        <span className="text-muted-foreground">{open ? bracket : previewValue(value)}</span>
       </div>
       {open &&
-        entries.map(([k, v]) => (
-          <JsonNode key={k} name={k} value={v} depth={depth + 1} defaultOpen={depth < 1} />
-        ))}
+        entries.map(([k, v]) => <JsonNode key={k} name={k} value={v} depth={depth + 1} defaultOpen={depth < 1} />)}
     </div>
   )
 }

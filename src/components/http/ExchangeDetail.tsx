@@ -26,7 +26,9 @@ function Row({ name, value }: { name: string; value: React.ReactNode }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-3">
-      <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {title}
+      </div>
       {children}
     </div>
   )
@@ -37,7 +39,11 @@ function Headers({ headers }: { headers: HeaderPair[] }) {
   return (
     <div className="border border-border px-2 py-1">
       {headers.map(([name, value], i) => (
-        <Row key={i} name={name} value={value === '[removed]' ? <span className="text-amber-700 dark:text-amber-300">[removed]</span> : value} />
+        <Row
+          key={i}
+          name={name}
+          value={value === '[removed]' ? <span className="text-amber-700 dark:text-amber-300">[removed]</span> : value}
+        />
       ))}
     </div>
   )
@@ -73,7 +79,9 @@ function Body({ part, label }: { part: RequestPart | ResponsePart; label: string
   if (part.body_meta) {
     return (
       <div className="border border-border px-2 py-1">
-        <div className="mb-1 text-xs text-muted-foreground">Body not stored: only JSON, SSE and text bodies are kept, up to 32 MiB.</div>
+        <div className="mb-1 text-xs text-muted-foreground">
+          Body not stored: only JSON, SSE and text bodies are kept, up to 32 MiB.
+        </div>
         <Row name="content-type" value={part.body_meta.content_type || '—'} />
         <Row name="size" value={`${part.body_meta.size.toLocaleString()} bytes`} />
         <Row name="sha256" value={part.body_meta.sha256} />
@@ -119,7 +127,9 @@ function RawView({ exchange }: { exchange: Exchange }) {
         </>
       ) : (
         <Section title="Response">
-          <div className="text-xs text-muted-foreground">No response: the request failed before response headers arrived.</div>
+          <div className="text-xs text-muted-foreground">
+            No response: the request failed before response headers arrived.
+          </div>
         </Section>
       )}
     </div>
@@ -163,9 +173,17 @@ function ToolsView({ call }: { call: ModelCall }) {
         <details key={i} className="border-b border-border last:border-b-0">
           <summary className="cursor-pointer px-2 py-1 font-mono text-[11px] hover:bg-muted/40">
             {t.name}
-            {t.description && <span className="ml-2 text-muted-foreground">{t.description.split('\n')[0].slice(0, 120)}</span>}
+            {t.description && (
+              <span className="ml-2 text-muted-foreground">{t.description.split('\n')[0].slice(0, 120)}</span>
+            )}
           </summary>
-          <div className="p-1">{t.parameters !== undefined ? <JsonViewer value={t.parameters} label="parameters" /> : <span className="text-xs text-muted-foreground">No parameters.</span>}</div>
+          <div className="p-1">
+            {t.parameters !== undefined ? (
+              <JsonViewer value={t.parameters} label="parameters" />
+            ) : (
+              <span className="text-xs text-muted-foreground">No parameters.</span>
+            )}
+          </div>
         </details>
       ))}
     </div>
@@ -199,7 +217,18 @@ export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: M
 
       <Tabs defaultValue={call ? 'messages' : 'raw'}>
         <TabsList className="h-7 w-full justify-start rounded-none border border-border bg-muted/40 p-0">
-          {(call ? [['messages', 'Messages'], ['tools', `Tools ${call.tools.length || ''}`], ['overview', 'Overview'], ['raw', 'Raw']] : [['overview', 'Overview'], ['raw', 'Raw']]).map(([value, label]) => (
+          {(call
+            ? [
+                ['messages', 'Messages'],
+                ['tools', `Tools ${call.tools.length || ''}`],
+                ['overview', 'Overview'],
+                ['raw', 'Raw'],
+              ]
+            : [
+                ['overview', 'Overview'],
+                ['raw', 'Raw'],
+              ]
+          ).map(([value, label]) => (
             <TabsTrigger
               key={value}
               value={value}

@@ -133,7 +133,16 @@ function redactHeaders(headers: JsonValue | undefined, walk: Walk): JsonValue {
 }
 
 /** Model-path segments whose next segment is an account, project or deployment id. */
-const ID_AFTER = new Set(['projects', 'locations', 'endpoints', 'deployments', 'tenants', 'orgs', 'organizations', 'accounts'])
+const ID_AFTER = new Set([
+  'projects',
+  'locations',
+  'endpoints',
+  'deployments',
+  'tenants',
+  'orgs',
+  'organizations',
+  'accounts',
+])
 
 /**
  * First path segments of non-model URLs worth keeping: common API words.
@@ -141,9 +150,28 @@ const ID_AFTER = new Set(['projects', 'locations', 'endpoints', 'deployments', '
  * so only these are kept.
  */
 /** A model RPC suffix on the last path segment, kept so vendor detection still works. */
-const MODEL_RPC = /:(?:streamGenerateContent|generateContent|countTokens|rawPredict|streamRawPredict|predict|serverStreamingPredict)$/i
+const MODEL_RPC =
+  /:(?:streamGenerateContent|generateContent|countTokens|rawPredict|streamRawPredict|predict|serverStreamingPredict)$/i
 
-const KNOWN_FIRST_SEGMENTS = new Set(['mcp', 'api', 'v1', 'v2', 'v3', 'graphql', 'oauth', 'token', 'models', 'user', 'users', 'repos', 'search', 'auth', 'sse', 'messages', '.well-known'])
+const KNOWN_FIRST_SEGMENTS = new Set([
+  'mcp',
+  'api',
+  'v1',
+  'v2',
+  'v3',
+  'graphql',
+  'oauth',
+  'token',
+  'models',
+  'user',
+  'users',
+  'repos',
+  'search',
+  'auth',
+  'sse',
+  'messages',
+  '.well-known',
+])
 
 function keepFirstSegment(segment: string): boolean {
   return KNOWN_FIRST_SEGMENTS.has(segment)
@@ -281,7 +309,8 @@ function redactValue(value: JsonValue, spec: Spec, walk: Walk): JsonValue {
   if (typeof value === 'number') return spec === 'opaque' ? 0 : value
   if (value === null || typeof value === 'boolean') return value
   if (Array.isArray(value)) {
-    const item: Spec = typeof spec === 'object' && spec.kind === 'items' ? spec.item : spec === 'numbers' ? 'numbers' : 'opaque'
+    const item: Spec =
+      typeof spec === 'object' && spec.kind === 'items' ? spec.item : spec === 'numbers' ? 'numbers' : 'opaque'
     return value.map((v) => redactValue(v, item, walk))
   }
   // An object.
@@ -332,7 +361,14 @@ function redactUserId(value: JsonValue, walk: Walk): JsonValue {
 function redactRequestBody(body: JsonValue, vendor: Vendor | null, walk: Walk): JsonValue {
   if (!vendor) return redactValue(body, 'opaque', walk)
   const out = redactValue(body, VENDOR_SPECS[vendor].request, walk)
-  if (vendor === 'anthropic' && isObject(body) && isObject(body.metadata) && body.metadata.user_id !== undefined && isObject(out) && isObject(out.metadata)) {
+  if (
+    vendor === 'anthropic' &&
+    isObject(body) &&
+    isObject(body.metadata) &&
+    body.metadata.user_id !== undefined &&
+    isObject(out) &&
+    isObject(out.metadata)
+  ) {
     out.metadata = { ...out.metadata, user_id: redactUserId(body.metadata.user_id, walk) }
   }
   return out
@@ -408,7 +444,10 @@ function redactSse(
   spec: Spec,
   walk: Walk,
 ): { body: string; events?: [number, number, number][] } {
-  const frames = (text: string) => sseFrames(text).map((f) => redactFrame(f, spec, walk)).join('')
+  const frames = (text: string) =>
+    sseFrames(text)
+      .map((f) => redactFrame(f, spec, walk))
+      .join('')
   if (!events || events.length === 0) return { body: frames(body) }
   const bytes = encoder.encode(body)
   let out = ''
@@ -443,7 +482,8 @@ function contentType(headers: JsonValue | undefined): string {
 
 /* ---------- the envelope: every line rebuilt from an allowlist ---------- */
 
-const num = (v: JsonValue | undefined): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const num = (v: JsonValue | undefined): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
 const iso = (v: JsonValue | undefined): string | undefined =>
   typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) ? v : undefined
 const OUTCOMES = new Set(['complete', 'error', 'dropped', 'timeout', 'aborted'])
@@ -468,11 +508,19 @@ function redactBodyMeta(meta: JsonValue | undefined): JsonValue | undefined {
 /** SSE event ranges: three numbers each. */
 function eventRanges(v: JsonValue | undefined): [number, number, number][] | undefined {
   if (!Array.isArray(v)) return undefined
-  return v.flatMap((e) => (Array.isArray(e) && e.length === 3 && e.every((n) => typeof n === 'number') ? [e as [number, number, number]] : []))
+  return v.flatMap((e) =>
+    Array.isArray(e) && e.length === 3 && e.every((n) => typeof n === 'number') ? [e as [number, number, number]] : [],
+  )
 }
 
 /** A request or response, rebuilt from the fields the reader uses. */
-function redactPart(part: JsonValue | undefined, bodySpec: (body: JsonValue) => Spec | 'request', vendor: Vendor | null, walk: Walk, isResponse: boolean): JsonObject | undefined {
+function redactPart(
+  part: JsonValue | undefined,
+  bodySpec: (body: JsonValue) => Spec | 'request',
+  vendor: Vendor | null,
+  walk: Walk,
+  isResponse: boolean,
+): JsonObject | undefined {
   if (!isObject(part)) return undefined
   const out: JsonObject = {}
   if (isResponse) out.status = num(part.status) ?? 0
@@ -522,7 +570,11 @@ function redactExchange(value: JsonObject, vendor: Vendor | null, walk: Walk): J
 
 /* ---------- the whole trace ---------- */
 
-const newWalk = (blobs?: BlobSpecs): Walk => ({ sessions: new Pseudonyms('session-'), headerNames: new Pseudonyms('x-redacted-'), blobs })
+const newWalk = (blobs?: BlobSpecs): Walk => ({
+  sessions: new Pseudonyms('session-'),
+  headerNames: new Pseudonyms('x-redacted-'),
+  blobs,
+})
 
 /** The redacted trace as JSONL text, one line per source line the reader kept. */
 export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): string {
@@ -531,7 +583,8 @@ export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): str
   for (const e of trace.exchanges) vendorAt.set(e.line, detectVendor(e))
   const blobValues = new Map<string, JsonValue>()
   for (const { value } of trace.source) {
-    if (value.type === 'blob' && typeof value.hash === 'string' && !blobValues.has(value.hash)) blobValues.set(value.hash, value.value)
+    if (value.type === 'blob' && typeof value.hash === 'string' && !blobValues.has(value.hash))
+      blobValues.set(value.hash, value.value)
   }
 
   // Pass 1: the spec each blob is used with, following references inside blobs.
@@ -556,12 +609,19 @@ export function redactTrace(trace: Pick<TraceFile, 'source' | 'exchanges'>): str
           format: TRACE_FORMAT,
           version: TRACE_VERSION,
           started_at: iso(value.started_at) ?? '',
-          forge_version: typeof value.forge_version === 'string' && /^[\w.+-]{1,32}$/.test(value.forge_version) ? value.forge_version : REDACTED,
+          forge_version:
+            typeof value.forge_version === 'string' && /^[\w.+-]{1,32}$/.test(value.forge_version)
+              ? value.forge_version
+              : REDACTED,
           host: redactHost(value.host),
           redacted: true,
         }
       case 'blob':
-        return { type: 'blob', hash: String(value.hash), value: redactValue(value.value, blobs.specs.get(String(value.hash)) ?? 'opaque', write) }
+        return {
+          type: 'blob',
+          hash: String(value.hash),
+          value: redactValue(value.value, blobs.specs.get(String(value.hash)) ?? 'opaque', write),
+        }
       case 'exchange':
         return redactExchange(value, vendorAt.get(line) ?? null, write)
       default:

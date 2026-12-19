@@ -16,7 +16,7 @@ function unit(text: string, i: number): [bytes: number, units: number] {
 /** The UTF-8 byte length of `text`, as `TextEncoder` would produce. */
 export function utf8Length(text: string): number {
   let n = 0
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     const c = text.charCodeAt(i)
     if (c < 0x80) {
       n++
@@ -38,7 +38,7 @@ export function utf8Length(text: string): number {
 export function placeholder(text: string): string {
   let out = ''
   let run = 0
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     const c = text.charCodeAt(i)
     if (c === 10 || c === 13) {
       if (run > 0) out += 'x'.repeat(run)

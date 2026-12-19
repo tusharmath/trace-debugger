@@ -18,7 +18,8 @@ import { responsesReply, responsesRequest } from './openaiResponses'
 export { VENDOR_LABELS, type ModelCall, type Vendor } from './message'
 
 /** Endpoints that take a model but are not a conversation. */
-const NOT_MODEL_CALLS = /\/(embeddings|moderations|messages\/count_tokens|images\/\w+|audio\/\w+)$|:(embedContent|batchEmbedContents|countTokens)$/i
+const NOT_MODEL_CALLS =
+  /\/(embeddings|moderations|messages\/count_tokens|images\/\w+|audio\/\w+)$|:(embedContent|batchEmbedContents|countTokens)$/i
 
 function byPath(host: string, path: string): Vendor | null {
   if (/:(stream)?generatecontent$/i.test(path)) return 'gemini'
@@ -32,9 +33,18 @@ function byPath(host: string, path: string): Vendor | null {
 const CHAT_ROLES = new Set(['user', 'assistant', 'system', 'developer', 'tool'])
 
 function byShape(body: JsonObject): Vendor | null {
-  if (Array.isArray(body.contents) && body.contents.length > 0 && body.contents.every((c) => isJsonObject(c) && Array.isArray(c.parts))) return 'gemini'
+  if (
+    Array.isArray(body.contents) &&
+    body.contents.length > 0 &&
+    body.contents.every((c) => isJsonObject(c) && Array.isArray(c.parts))
+  )
+    return 'gemini'
   if ('input' in body && ('model' in body || 'instructions' in body)) return 'openai-responses'
-  if (Array.isArray(body.messages) && body.messages.length > 0 && body.messages.every((m) => isJsonObject(m) && typeof m.role === 'string' && CHAT_ROLES.has(m.role))) {
+  if (
+    Array.isArray(body.messages) &&
+    body.messages.length > 0 &&
+    body.messages.every((m) => isJsonObject(m) && typeof m.role === 'string' && CHAT_ROLES.has(m.role))
+  ) {
     // Anthropic keeps the system prompt outside the messages and requires
     // max_tokens; it also has typed content blocks such as tool_use.
     if ('system' in body || 'anthropic_version' in body) return 'anthropic'
@@ -120,7 +130,9 @@ export function modelCall(exchange: Exchange): ModelCall | null {
   if (reply.reply) {
     reply.reply.durationMs = exchange.duration_ms
     if (exchange.outcome !== 'complete') {
-      reply.reply.errors.push(`reply ${exchange.outcome}${exchange.error ? `: ${exchange.error}` : ''} — it may be incomplete`)
+      reply.reply.errors.push(
+        `reply ${exchange.outcome}${exchange.error ? `: ${exchange.error}` : ''} — it may be incomplete`,
+      )
     }
     if (response && response.status >= 400) reply.reply.errors.push(`HTTP ${response.status}`)
     const last = request.messages[request.messages.length - 1]

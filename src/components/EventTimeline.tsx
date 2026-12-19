@@ -29,9 +29,7 @@ function EventRow({ event, index }: { event: TraceEvent; index: number }) {
         ) : (
           <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
         )}
-        <span className="w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
-          {index + 1}
-        </span>
+        <span className="w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">{index + 1}</span>
         <Badge
           variant="secondary"
           className={`rounded-none px-1 py-0 font-mono text-[10px] font-normal ${KIND_STYLES[event.kind]}`}

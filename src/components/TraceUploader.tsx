@@ -77,11 +77,21 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
     return (
       <>
         {input}
-        <Button variant="outline" size="sm" className="h-6 rounded-none px-2 text-[11px]" onClick={() => inputRef.current?.click()} disabled={busy}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-6 rounded-none px-2 text-[11px]"
+          onClick={() => inputRef.current?.click()}
+          disabled={busy}
+        >
           <Upload className="size-3" />
           Open trace
         </Button>
-        {error && <span className="max-w-80 truncate font-mono text-[10px] text-red-600 dark:text-red-400" title={error}>{error}</span>}
+        {error && (
+          <span className="max-w-80 truncate font-mono text-[10px] text-red-600 dark:text-red-400" title={error}>
+            {error}
+          </span>
+        )}
       </>
     )
   }
@@ -102,7 +112,9 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
         <FileJson className="size-6 text-muted-foreground" />
         <div className="text-sm font-medium">Drop a Forge HTTP trace here</div>
         <div className="max-w-md text-xs text-muted-foreground">
-          Record one with <code className="font-mono">http-trace.start</code> and <code className="font-mono">http-trace.stop</code> in Forge. The trace is read in your browser and never uploaded.
+          Record one with <code className="font-mono">http-trace.start</code> and{' '}
+          <code className="font-mono">http-trace.stop</code> in Forge. The trace is read in your browser and never
+          uploaded.
         </div>
         <div className="mt-1 flex gap-2">
           <Button size="sm" className="h-7 rounded-none text-xs" disabled={busy}>
@@ -124,7 +136,10 @@ export function TraceUploader({ onLoaded, compact = false }: TraceUploaderProps)
         </div>
       </div>
       {error && (
-        <div role="alert" className="mt-2 border border-red-200 bg-red-50/60 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        <div
+          role="alert"
+          className="mt-2 border border-red-200 bg-red-50/60 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+        >
           {error}
         </div>
       )}

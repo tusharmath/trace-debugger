@@ -3,16 +3,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Copy,
   Check,
@@ -32,13 +24,7 @@ import { Markdown, PlainText, RichValue } from '@/components/MarkdownView'
 import { looksLikeMarkdown } from '@/lib/text'
 import { DiffViewer, BeforeAfter } from '@/components/DiffViewer'
 import { EventTimeline } from '@/components/EventTimeline'
-import type {
-  CommandExecution,
-  FileChange,
-  StateChange,
-  ToolCall,
-  TraceMessage,
-} from '@/types/trace'
+import type { CommandExecution, FileChange, StateChange, ToolCall, TraceMessage } from '@/types/trace'
 
 /* ---------- small helpers ---------- */
 
@@ -145,9 +131,7 @@ function Prose({ text }: { text: string }) {
 function SectionTitle({ title, text }: { title: string; text?: string }) {
   return (
     <div className="mb-1 mt-3 flex items-center gap-1 first:mt-0">
-      <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-        {title}
-      </span>
+      <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{title}</span>
       {text !== undefined && (
         <>
           <span className="ml-auto font-mono text-[10px] text-muted-foreground">
@@ -174,9 +158,7 @@ function MessageSections({ message, thinking }: { message: TraceMessage; thinkin
       {hasText ? (
         <Prose text={contentText} />
       ) : (
-        <div className="border border-border px-2 py-2 text-xs text-muted-foreground">
-          No text in this message.
-        </div>
+        <div className="border border-border px-2 py-2 text-xs text-muted-foreground">No text in this message.</div>
       )}
       {thinking.map((text, i) => (
         <div key={i}>
@@ -239,9 +221,7 @@ function ContentView({ message }: { message: TraceMessage }) {
   // with the vector shown in `structured` mode even when blank blocks are skipped.
   const blocks =
     mode === 'auto' && !sectioned && textOnly && Array.isArray(content) && content.length > 1
-      ? content
-          .map((b, index) => ({ index, text: textBlockText(b) }))
-          .filter((b) => b.text.trim().length > 0)
+      ? content.map((b, index) => ({ index, text: textBlockText(b) })).filter((b) => b.text.trim().length > 0)
       : null
 
   return (
@@ -327,9 +307,7 @@ function ToolCallRow({ call, index }: { call: ToolCall; index: number }) {
         ) : (
           <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
         )}
-        <span className="w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
-          {index + 1}
-        </span>
+        <span className="w-6 shrink-0 text-right font-mono text-[10px] text-muted-foreground">{index + 1}</span>
         <span className="font-mono font-medium">{call.name}</span>
         {call.status && (
           <Badge
@@ -347,9 +325,7 @@ function ToolCallRow({ call, index }: { call: ToolCall; index: number }) {
       <CollapsibleContent className="space-y-2 border-b border-border bg-muted/20 p-2">
         {call.args !== undefined && <JsonViewer value={call.args} label="arguments" />}
         {call.result !== undefined && <RichValue value={call.result} label="result" />}
-        {call.args === undefined && call.result === undefined && (
-          <JsonViewer value={call.raw} label="raw" />
-        )}
+        {call.args === undefined && call.result === undefined && <JsonViewer value={call.raw} label="raw" />}
       </CollapsibleContent>
     </Collapsible>
   )
@@ -358,10 +334,22 @@ function ToolCallRow({ call, index }: { call: ToolCall; index: number }) {
 /* ---------- changes ---------- */
 
 const FILE_KIND_META = {
-  created: { icon: FilePlus, cls: 'text-emerald-600', badge: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' },
-  modified: { icon: FilePen, cls: 'text-blue-600', badge: 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' },
+  created: {
+    icon: FilePlus,
+    cls: 'text-emerald-600',
+    badge: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+  },
+  modified: {
+    icon: FilePen,
+    cls: 'text-blue-600',
+    badge: 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
+  },
   deleted: { icon: FileMinus, cls: 'text-red-600', badge: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300' },
-  renamed: { icon: FileSymlink, cls: 'text-amber-600', badge: 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300' },
+  renamed: {
+    icon: FileSymlink,
+    cls: 'text-amber-600',
+    badge: 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
+  },
 } as const
 
 function FileChangeRow({ change }: { change: FileChange }) {
@@ -431,9 +419,7 @@ function CommandRow({ cmd }: { cmd: CommandExecution }) {
         <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono">{cmd.command}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2 font-mono text-[10px]">
-          {cmd.durationMs !== undefined && (
-            <span className="text-muted-foreground">{cmd.durationMs}ms</span>
-          )}
+          {cmd.durationMs !== undefined && <span className="text-muted-foreground">{cmd.durationMs}ms</span>}
           {cmd.exitCode !== undefined && (
             <Badge
               variant="secondary"
@@ -462,8 +448,7 @@ function CommandRow({ cmd }: { cmd: CommandExecution }) {
 }
 
 function StateChangeRow({ change }: { change: StateChange }) {
-  const fmt = (v: unknown) =>
-    v === undefined ? '∅' : typeof v === 'string' ? v : JSON.stringify(v)
+  const fmt = (v: unknown) => (v === undefined ? '∅' : typeof v === 'string' ? v : JSON.stringify(v))
   return (
     <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-xs">
       <span className="shrink-0 font-mono font-medium">{change.key}</span>
@@ -471,9 +456,7 @@ function StateChangeRow({ change }: { change: StateChange }) {
         {fmt(change.before)}
       </span>
       <ArrowRight className="size-3 shrink-0 text-muted-foreground" />
-      <span className="truncate font-mono text-emerald-700 dark:text-emerald-400">
-        {fmt(change.after)}
-      </span>
+      <span className="truncate font-mono text-emerald-700 dark:text-emerald-400">{fmt(change.after)}</span>
     </div>
   )
 }
@@ -534,12 +517,7 @@ export function MessageInspector({
   displayOrdinals?: ReadonlyMap<string, number>
 }) {
   const rawValue = useMemo(
-    () =>
-      message
-        ? message.raw.length === 1
-          ? message.raw[0].data
-          : message.raw.map((r) => r.data)
-        : null,
+    () => (message ? (message.raw.length === 1 ? message.raw[0].data : message.raw.map((r) => r.data)) : null),
     [message],
   )
 
@@ -551,15 +529,15 @@ export function MessageInspector({
     )
   }
 
-  const activityCount =
-    message.events.length > 0 ? message.events.length : message.toolCalls.length
-  const changesCount =
-    message.fileChanges.length + message.commands.length + message.stateChanges.length
+  const activityCount = message.events.length > 0 ? message.events.length : message.toolCalls.length
+  const changesCount = message.fileChanges.length + message.commands.length + message.stateChanges.length
 
   return (
     <div className="px-3 py-2">
       <div className="mb-2 flex items-center gap-2">
-        <span className="font-mono text-xs font-medium">{messageDisplayId(message, displayOrdinals?.get(message.id))}</span>
+        <span className="font-mono text-xs font-medium">
+          {messageDisplayId(message, displayOrdinals?.get(message.id))}
+        </span>
         <CopyButton text={message.id} label="Copy message ID" />
         <Badge variant="secondary" className="rounded-none px-1 py-0 font-mono text-[10px] font-normal">
           {message.role}
@@ -633,10 +611,7 @@ export function MessageInspector({
             <Field name="role" value={message.role} />
             <Field name="timestamp" value={message.timestamp} />
             <Field name="model" value={message.model} />
-            <Field
-              name="duration"
-              value={message.durationMs !== undefined ? `${message.durationMs}ms` : undefined}
-            />
+            <Field name="duration" value={message.durationMs !== undefined ? `${message.durationMs}ms` : undefined} />
             <Field
               name="tokens"
               value={

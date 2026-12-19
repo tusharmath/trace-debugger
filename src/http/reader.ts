@@ -194,7 +194,11 @@ export function readTrace(text: string, fileName: string): TraceFile {
       return blobs.expand(body)
     } catch (e) {
       if (!(e instanceof MissingBlobError)) throw e
-      warnings.push({ kind: 'missing-blob', line: lineNo, message: `Exchange on line ${lineNo}, ${what}: ${e.message}.` })
+      warnings.push({
+        kind: 'missing-blob',
+        line: lineNo,
+        message: `Exchange on line ${lineNo}, ${what}: ${e.message}.`,
+      })
       return body
     }
   }
@@ -249,9 +253,15 @@ export function readTrace(text: string, fileName: string): TraceFile {
           continue
         }
         source.push({ line: lineNo, value })
-        const sizes = { request: sizer.part(checked.request), response: checked.response ? sizer.part(checked.response) : null }
+        const sizes = {
+          request: sizer.part(checked.request),
+          response: checked.response ? sizer.part(checked.response) : null,
+        }
         const request = { ...checked.request, body: expand(checked.request.body, lineNo, 'request') }
-        const response = checked.response && { ...checked.response, body: expand(checked.response.body, lineNo, 'response') }
+        const response = checked.response && {
+          ...checked.response,
+          body: expand(checked.response.body, lineNo, 'response'),
+        }
         exchanges.push({ ...checked, request, response, line: lineNo, index: exchanges.length, sizes })
         break
       }

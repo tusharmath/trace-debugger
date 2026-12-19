@@ -23,13 +23,19 @@ function App() {
   /** Bumped on every load, so per-exchange view state never carries over to a new file. */
   const [loadId, setLoadId] = useState(0)
 
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: 'trace-debugger:http-split', storage: window.localStorage })
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: 'trace-debugger:http-split',
+    storage: window.localStorage,
+  })
 
   const onLoaded = useCallback((t: TraceFile) => {
     setTrace(t)
     setLoadId((n) => n + 1)
     // The first exchange to start, not the first in the file.
-    const first = t.exchanges.reduce<Exchange | null>((a, e) => (a === null || compareExchanges(e, a) < 0 ? e : a), null)
+    const first = t.exchanges.reduce<Exchange | null>(
+      (a, e) => (a === null || compareExchanges(e, a) < 0 ? e : a),
+      null,
+    )
     setSelected(first?.index ?? null)
     setFilters(EMPTY_FILTERS)
     setShowWarnings(t.warnings.some((w) => w.kind === 'missing-footer'))
@@ -48,10 +54,18 @@ function App() {
           <Separator orientation="vertical" className="h-4" />
           {trace && grouping && (
             <>
-              <Badge variant="outline" className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal" title="Where the trace was recorded">
+              <Badge
+                variant="outline"
+                className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal"
+                title="Where the trace was recorded"
+              >
                 {trace.header.host}
               </Badge>
-              <Badge variant="outline" className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal" title="Forge version that recorded the trace">
+              <Badge
+                variant="outline"
+                className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal"
+                title="Forge version that recorded the trace"
+              >
                 forge {trace.header.forge_version}
               </Badge>
               {trace.header.redacted && (
@@ -60,7 +74,8 @@ function App() {
                 </Badge>
               )}
               <span className="hidden truncate font-mono text-[10px] text-muted-foreground md:inline">
-                {trace.fileName} · {trace.exchanges.length} exchanges · {grouping.groups.length} conversations · {trace.header.started_at}
+                {trace.fileName} · {trace.exchanges.length} exchanges · {grouping.groups.length} conversations ·{' '}
+                {trace.header.started_at}
               </span>
               {trace.warnings.length > 0 && (
                 <Button
@@ -88,7 +103,13 @@ function App() {
               <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">
                 {missingFooter ? 'Incomplete trace' : 'Warnings'} ({trace.warnings.length})
               </span>
-              <Button variant="ghost" size="icon" className="size-5 rounded-none" onClick={() => setShowWarnings(false)} aria-label="Hide warnings">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-5 rounded-none"
+                onClick={() => setShowWarnings(false)}
+                aria-label="Hide warnings"
+              >
                 <X className="size-3" />
               </Button>
             </div>
@@ -115,9 +136,20 @@ function App() {
           <main className="px-4 py-12 text-center text-xs text-muted-foreground">This trace has no exchanges.</main>
         ) : (
           <main className="min-h-0 flex-1 overflow-hidden">
-            <ResizablePanelGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
+            <ResizablePanelGroup
+              orientation="horizontal"
+              defaultLayout={defaultLayout}
+              onLayoutChanged={onLayoutChanged}
+              className="h-full"
+            >
               <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
-                <ExchangeList grouping={grouping} filters={filters} onFilters={setFilters} selected={selected} onSelect={setSelected} />
+                <ExchangeList
+                  grouping={grouping}
+                  filters={filters}
+                  onFilters={setFilters}
+                  selected={selected}
+                  onSelect={setSelected}
+                />
               </ResizablePanel>
               <ResizableHandle
                 withHandle
@@ -125,9 +157,15 @@ function App() {
               />
               <ResizablePanel id="detail" defaultSize="55%" minSize="25%" className="min-w-0 overflow-y-auto">
                 {current ? (
-                  <ExchangeDetail key={`${loadId}:${current.exchange.index}`} exchange={current.exchange} call={current.call} />
+                  <ExchangeDetail
+                    key={`${loadId}:${current.exchange.index}`}
+                    exchange={current.exchange}
+                    call={current.call}
+                  />
                 ) : (
-                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Select an exchange.</div>
+                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                    Select an exchange.
+                  </div>
                 )}
               </ResizablePanel>
             </ResizablePanelGroup>

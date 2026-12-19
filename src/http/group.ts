@@ -118,7 +118,9 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
       const user = first.messages.find((m) => m.role === 'user')
       const preview = (user?.contentText ?? '').replace(/\s+/g, ' ').trim()
       const model = first.model ?? 'model'
-      group.label = preview ? `${model} · ${preview.length > 60 ? `${preview.slice(0, 60)}…` : preview}` : `${model} call`
+      group.label = preview
+        ? `${model} · ${preview.length > 60 ? `${preview.slice(0, 60)}…` : preview}`
+        : `${model} call`
     }
   }
   return { ordered, byIndex, groups, ungrouped, groupOf }

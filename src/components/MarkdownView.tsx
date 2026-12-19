@@ -28,15 +28,7 @@ type Mode = 'md' | 'raw'
  * Renders an arbitrary value with a markdown/raw toggle.
  * Falls back to the JSON tree when there is no extractable text.
  */
-export function RichValue({
-  value,
-  label,
-  defaultMode,
-}: {
-  value: JsonValue
-  label: string
-  defaultMode?: Mode
-}) {
+export function RichValue({ value, label, defaultMode }: { value: JsonValue; label: string; defaultMode?: Mode }) {
   const text = extractText(value)
   const isStructured = value !== null && typeof value === 'object'
   const md = text !== null && looksLikeMarkdown(text)
@@ -47,9 +39,7 @@ export function RichValue({
   return (
     <div>
       <div className="mb-1 flex items-center gap-1">
-        <span className="mr-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-          {label}
-        </span>
+        <span className="mr-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{label}</span>
         <Button
           variant={mode === 'md' ? 'secondary' : 'ghost'}
           size="sm"
