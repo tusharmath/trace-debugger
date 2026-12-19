@@ -188,24 +188,22 @@ export function niceCeil(value: number): number {
 /**
  * Where candles stand, in px. A candle starts where its request starts and
  * is `max` px wide, or narrower (down to `min`) to end before the next one
- * starts: a dense run of requests gets thin candles that keep their place
- * and their order. Only a request that starts while the one before it is
- * still running, on nearly the same px, moves right to stand beside it;
- * it moves at most `max` px, and overlaps beyond that.
- * `spans` are `[start, end]` in px, in start order.
+ * that starts further right: a dense run of requests gets thin candles.
+ * No candle ever moves, so the order on screen is the order in time;
+ * requests that start on the same px share their place.
+ * `starts` are in px, in start order.
  */
 export function placeCandles(
-  spans: [number, number][],
+  starts: number[],
   { min, max, gap = 1 }: { min: number; max: number; gap?: number },
 ): { left: number; width: number }[] {
-  const lefts: number[] = []
-  spans.forEach(([start], i) => {
-    const beside = i > 0 ? lefts[i - 1] + min + gap : -Infinity
-    const concurrent = i > 0 && start < spans[i - 1][1]
-    lefts.push(concurrent && start < beside && beside - start <= max ? beside : start)
-  })
-  return lefts.map((left, i) => {
-    const room = i + 1 < lefts.length && lefts[i + 1] > left ? lefts[i + 1] - left - gap : max
-    return { left, width: Math.min(max, Math.max(min, room)) }
-  })
+  const out: { left: number; width: number }[] = Array.from({ length: starts.length })
+  /** The nearest start further right than the candle being placed. */
+  let next = Infinity
+  for (let i = starts.length - 1; i >= 0; i--) {
+    const left = starts[i]
+    if (i + 1 < starts.length && starts[i + 1] > left) next = starts[i + 1]
+    out[i] = { left, width: Math.min(max, Math.max(min, next - left - gap)) }
+  }
+  return out
 }

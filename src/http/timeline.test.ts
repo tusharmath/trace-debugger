@@ -325,69 +325,32 @@ describe('cache candles', () => {
   it('keeps candles at their requests, thinner where requests are dense', () => {
     const size = { min: 2, max: 11 }
     // Far apart: each is as wide as a candle gets.
-    expect(
-      placeCandles(
-        [
-          [0, 2],
-          [20, 28],
-          [100, 400],
-        ],
-        size,
-      ),
-    ).toEqual([
+    expect(placeCandles([0, 20, 100], size)).toEqual([
       { left: 0, width: 11 },
       { left: 20, width: 11 },
       { left: 100, width: 11 },
     ])
-    // One after the other, a few px apart: none moves, each ends before the next starts.
-    expect(
-      placeCandles(
-        [
-          [0, 3],
-          [4, 7],
-          [8, 9],
-          [9, 30],
-        ],
-        size,
-      ),
-    ).toEqual([
+    // A few px apart: none moves, each ends before the next starts.
+    expect(placeCandles([0, 4, 8, 9], size)).toEqual([
       { left: 0, width: 3 },
       { left: 4, width: 3 },
       { left: 8, width: 2 },
       { left: 9, width: 11 },
     ])
-    // A long dense run stays in order and in place.
+    // A long dense run stays in place, and so in order.
     const run = placeCandles(
-      Array.from({ length: 500 }, (_, i) => [i * 2.6, i * 2.6 + 2] as [number, number]),
+      Array.from({ length: 500 }, (_, i) => i * 2.6),
       size,
     )
     expect(run.every((c, i) => c.left === i * 2.6 && c.width === (i === 499 ? 11 : 2))).toBe(true)
-    expect(placeCandles([], size)).toEqual([])
-  })
-
-  it('stands requests that run together side by side', () => {
-    const size = { min: 2, max: 11 }
-    // Three start on the same px while the first still runs: the later ones stand beside it.
-    expect(
-      placeCandles(
-        [
-          [10, 300],
-          [10, 300],
-          [11, 40],
-        ],
-        size,
-      ),
-    ).toEqual([
-      { left: 10, width: 2 },
-      { left: 13, width: 2 },
+    // Requests on the same px share their place, and end before the next one further right.
+    expect(placeCandles([10, 10, 10, 16], size)).toEqual([
+      { left: 10, width: 5 },
+      { left: 10, width: 5 },
+      { left: 10, width: 5 },
       { left: 16, width: 11 },
     ])
-    // A crowd does not push a candle more than 11 px off its place: it overlaps instead.
-    const crowd = placeCandles(
-      Array.from({ length: 6 }, () => [0, 100] as [number, number]),
-      size,
-    )
-    expect(crowd.map((c) => c.left)).toEqual([0, 3, 6, 9, 0, 3])
+    expect(placeCandles([], size)).toEqual([])
   })
 
   it('rounds the top of the token axis up', () => {

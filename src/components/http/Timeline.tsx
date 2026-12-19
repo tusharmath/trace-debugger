@@ -527,9 +527,14 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
     return candle ? [{ bar, candle }] : []
   })
   const placed = placeCandles(
-    withCandle.map(({ bar }) => [(pct(bar.start) / 100) * plotWidth, (pct(bar.end) / 100) * plotWidth]),
+    withCandle.map(({ bar }) => (pct(bar.start) / 100) * plotWidth),
     { min: CANDLE_MIN, max: CANDLE_MAX },
-  ).map((place, i) => ({ ...place, index: withCandle[i].bar.item.exchange.index, candle: withCandle[i].candle }))
+  )
+    .map((place, i) => ({ ...place, index: withCandle[i].bar.item.exchange.index, candle: withCandle[i].candle }))
+    // Only what is on screen: a request that began before the window has its candle left of it.
+    .filter(({ left, width }) => left + width > 0 && left < plotWidth)
+    // Tallest first, so a candle that shares its place with a taller one is drawn in front of it.
+    .sort((a, b) => b.candle.prompt - a.candle.prompt)
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
   if (empty) {
