@@ -110,54 +110,89 @@ function Body({ part, label }: { part: RequestPart | ResponsePart; label: string
   return <JsonViewer value={part.body as JsonValue} label={label} />
 }
 
-function RawView({ exchange }: { exchange: Exchange }) {
+/** What was sent on the wire: the request's headers and body. */
+function RequestView({ exchange }: { exchange: Exchange }) {
   return (
     <div>
-      <Section title="Request headers">
+      <Section title="Headers">
         <Headers headers={exchange.request.headers} />
       </Section>
-      <Section title="Request body">
+      <Section title="Body">
         <Body part={exchange.request} label="request body" />
       </Section>
+    </div>
+  )
+}
+
+/**
+ * What came back: the model's reply when the exchange is a model call, then
+ * the response's headers and body as they arrived on the wire.
+ */
+function ResponseView({
+  exchange,
+  call,
+  ordinals,
+}: {
+  exchange: Exchange
+  call: ModelCall | null
+  ordinals?: ReadonlyMap<string, number>
+}) {
+  return (
+    <div>
+      {call?.replyNote && (
+        <div className="mb-3 border border-amber-300 bg-amber-50/60 px-2 py-1 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          {call.replyNote}
+        </div>
+      )}
+      {call?.reply && (
+        <Section title="Reply">
+          <div className="border border-border">
+            <MessageInspector message={call.reply} displayOrdinals={ordinals} />
+          </div>
+        </Section>
+      )}
       {exchange.response ? (
         <>
-          <Section title="Response headers">
+          <Section title="Headers">
             <Headers headers={exchange.response.headers} />
           </Section>
-          <Section title="Response body">
+          <Section title="Body">
             <Body part={exchange.response} label="response body" />
           </Section>
         </>
       ) : (
-        <Section title="Response">
-          <div className="text-xs text-muted-foreground">
-            No response: the request failed before response headers arrived.
-          </div>
-        </Section>
+        <div className="text-xs text-muted-foreground">
+          No response: the request failed before response headers arrived.
+        </div>
       )}
     </div>
   )
 }
 
-/** The request's messages plus the reply, rendered with the conversation tree. */
-function MessagesView({ call }: { call: ModelCall }) {
-  const conversation = useMemo(() => {
-    const messages: TraceMessage[] = [...call.messages]
-    if (call.reply) messages.push(call.reply)
-    const byId = new Map(messages.map((m) => [m.id, m]))
-    return buildConversation(messages[0]?.conversationId ?? 'call', messages, byId)
-  }, [call])
-  const [selectedId, setSelectedId] = useState<string | null>(call.reply?.id ?? null)
-  const selected = conversation.messages.find((m) => m.id === selectedId) ?? null
-  const ordinals = useMemo(() => buildBranchLocalOrdinals(conversation.roots), [conversation])
+/**
+ * Display ordinals for a call's messages, numbered through the reply so the
+ * reply keeps the number that follows the last request message.
+ */
+function callOrdinals(call: ModelCall): Map<string, number> {
+  const messages: TraceMessage[] = call.reply ? [...call.messages, call.reply] : call.messages
+  const byId = new Map(messages.map((m) => [m.id, m]))
+  return buildBranchLocalOrdinals(buildConversation(messages[0]?.conversationId ?? 'call', messages, byId).roots)
+}
 
+/** The messages the request sent, rendered with the conversation tree. The reply lives in the Response tab. */
+function MessagesView({ call, ordinals }: { call: ModelCall; ordinals: ReadonlyMap<string, number> }) {
+  const conversation = useMemo(() => {
+    const byId = new Map(call.messages.map((m) => [m.id, m]))
+    return buildConversation(call.messages[0]?.conversationId ?? 'call', call.messages, byId)
+  }, [call])
+  const [selectedId, setSelectedId] = useState<string | null>(call.messages.at(-1)?.id ?? null)
+  const selected = conversation.messages.find((m) => m.id === selectedId) ?? null
+
+  if (call.messages.length === 0) {
+    return <div className="text-xs text-muted-foreground">The request sends no messages.</div>
+  }
   return (
     <div className="flex flex-col gap-2">
-      {call.replyNote && (
-        <div className="border border-amber-300 bg-amber-50/60 px-2 py-1 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          {call.replyNote}
-        </div>
-      )}
       <div className="max-h-[45vh] overflow-y-auto border border-border">
         <ConversationTree conversation={conversation} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
@@ -203,6 +238,7 @@ export function ExchangeDetail({
   cache?: CacheResult
 }) {
   const usage = call?.usage
+  const ordinals = useMemo(() => (call ? callOrdinals(call) : undefined), [call])
   return (
     <div className="px-3 py-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -226,18 +262,20 @@ export function ExchangeDetail({
         </div>
       )}
 
-      <Tabs defaultValue={call ? 'messages' : 'raw'}>
+      <Tabs defaultValue={call ? 'messages' : 'request'}>
         <TabsList className="h-7 w-full justify-start rounded-none border border-border bg-muted/40 p-0">
           {(call
             ? [
                 ['messages', 'Messages'],
                 ['tools', `Tools ${call.tools.length || ''}`],
+                ['request', 'Request'],
+                ['response', 'Response'],
                 ['overview', 'Overview'],
-                ['raw', 'Raw'],
               ]
             : [
+                ['request', 'Request'],
+                ['response', 'Response'],
                 ['overview', 'Overview'],
-                ['raw', 'Raw'],
               ]
           ).map(([value, label]) => (
             <TabsTrigger
@@ -249,10 +287,10 @@ export function ExchangeDetail({
             </TabsTrigger>
           ))}
         </TabsList>
-        {call && (
+        {call && ordinals && (
           <>
             <TabsContent value="messages" className="mt-2">
-              <MessagesView call={call} />
+              <MessagesView call={call} ordinals={ordinals} />
             </TabsContent>
             <TabsContent value="tools" className="mt-2">
               <ToolsView call={call} />
@@ -308,8 +346,11 @@ export function ExchangeDetail({
             )}
           </div>
         </TabsContent>
-        <TabsContent value="raw" className="mt-2">
-          <RawView exchange={exchange} />
+        <TabsContent value="request" className="mt-2">
+          <RequestView exchange={exchange} />
+        </TabsContent>
+        <TabsContent value="response" className="mt-2">
+          <ResponseView exchange={exchange} call={call} ordinals={ordinals} />
         </TabsContent>
       </Tabs>
     </div>
