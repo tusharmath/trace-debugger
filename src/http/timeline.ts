@@ -186,22 +186,26 @@ export function niceCeil(value: number): number {
 }
 
 /**
- * Where candles stand, in px. Each starts where its request starts and is
- * as wide as the request is long, between `min` and `max` px. A candle that
- * would cover the one before it moves right to stand beside it, so requests
- * that start together stay visible; it moves at most `drift` px, and
- * overlaps beyond that rather than leave its place on the time axis.
+ * Where candles stand, in px. A candle starts where its request starts and
+ * is `max` px wide, or narrower (down to `min`) to end before the next one
+ * starts: a dense run of requests gets thin candles that keep their place
+ * and their order. Only a request that starts while the one before it is
+ * still running, on nearly the same px, moves right to stand beside it;
+ * it moves at most `max` px, and overlaps beyond that.
  * `spans` are `[start, end]` in px, in start order.
  */
 export function placeCandles(
   spans: [number, number][],
-  { min, max, gap = 1, drift = 3 * max }: { min: number; max: number; gap?: number; drift?: number },
+  { min, max, gap = 1 }: { min: number; max: number; gap?: number },
 ): { left: number; width: number }[] {
-  let free = -Infinity
-  return spans.map(([start, end]) => {
-    const width = Math.min(max, Math.max(min, end - start))
-    const left = free > start && free - start <= drift ? free : start
-    free = Math.max(free, left + width + gap)
-    return { left, width }
+  const lefts: number[] = []
+  spans.forEach(([start], i) => {
+    const beside = i > 0 ? lefts[i - 1] + min + gap : -Infinity
+    const concurrent = i > 0 && start < spans[i - 1][1]
+    lefts.push(concurrent && start < beside && beside - start <= max ? beside : start)
+  })
+  return lefts.map((left, i) => {
+    const room = i + 1 < lefts.length && lefts[i + 1] > left ? lefts[i + 1] - left - gap : max
+    return { left, width: Math.min(max, Math.max(min, room)) }
   })
 }

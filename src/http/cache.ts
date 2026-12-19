@@ -245,7 +245,8 @@ export function cacheCandle(call: ModelCall | null, result: CacheResult | undefi
     read: stats.read,
     write: stats.write,
     uncached: stats.uncached,
-    missed: short ? Math.max(0, result.expected - stats.read) : 0,
+    // Never more than the prompt holds: a prompt that shrank could not have read all that was cached.
+    missed: short ? Math.max(0, Math.min(result.expected, stats.prompt) - stats.read) : 0,
     verdict: result.verdict,
   }
 }
