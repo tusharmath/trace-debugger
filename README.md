@@ -30,3 +30,13 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+## Checks
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and before each deploy. Run the same checks locally before pushing:
+
+```sh
+npm run check        # format:check + lint + typecheck + test
+npm run format       # fix formatting with oxfmt
+npm run build        # typecheck and produce the production bundle
+```
