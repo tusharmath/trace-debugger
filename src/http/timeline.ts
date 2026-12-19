@@ -178,58 +178,30 @@ export function formatOffset(ms: number, step = 1): string {
   return `${seconds.toFixed(decimals)} s`
 }
 
-/** A model call's prompt on the time axis, for the cache wave. */
-export interface WaveCall {
-  start: number
-  end: number
-  read: number
-  write: number
-  prompt: number
-}
-
-/** A point of the cache wave: three stacked levels at a time. */
-export interface WavePoint {
-  t: number
-  read: number
-  /** Read plus written. */
-  cached: number
-  prompt: number
+/** The next round number at or above `value`: the top of a chart's axis, with a readable half-way mark. */
+export function niceCeil(value: number): number {
+  if (!(value > 0) || !Number.isFinite(value)) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(value))
+  return ([1, 1.5, 2, 3, 4, 5, 6, 8, 10].find((n) => n * magnitude >= value) ?? 10) * magnitude
 }
 
 /**
- * The cache wave: at every moment, the prompt tokens of the calls in flight
- * (summed when calls overlap), split into read, written and uncached. With
- * no call in flight the last level holds, so the wave has no gaps. The
- * points come in pairs, the start and the end of one level.
+ * Where candles stand, in px. Each starts where its request starts and is
+ * as wide as the request is long, between `min` and `max` px. A candle that
+ * would cover the one before it moves right to stand beside it, so requests
+ * that start together stay visible; it moves at most `drift` px, and
+ * overlaps beyond that rather than leave its place on the time axis.
+ * `spans` are `[start, end]` in px, in start order.
  */
-export function cacheWave(calls: WaveCall[]): { points: WavePoint[]; peak: number } {
-  const events: { t: number; sign: 1 | -1; call: WaveCall }[] = []
-  for (const call of calls) {
-    if (!(call.prompt > 0) || !Number.isFinite(call.start) || !Number.isFinite(call.end)) continue
-    events.push({ t: call.start, sign: 1, call }, { t: Math.max(call.end, call.start + 1), sign: -1, call })
-  }
-  events.sort((a, b) => a.t - b.t || a.sign - b.sign)
-  const points: WavePoint[] = []
-  let peak = 0
-  let active = 0
-  let sum = { read: 0, cached: 0, prompt: 0 }
-  let held = sum
-  for (let i = 0; i < events.length;) {
-    const t = events[i].t
-    for (; i < events.length && events[i].t === t; i++) {
-      const { sign, call } = events[i]
-      active += sign
-      sum = {
-        read: sum.read + sign * call.read,
-        cached: sum.cached + sign * (call.read + call.write),
-        prompt: sum.prompt + sign * call.prompt,
-      }
-    }
-    if (active > 0) held = sum
-    const next = events[i]?.t
-    if (next === undefined) break
-    points.push({ t, ...held }, { t: next, ...held })
-    peak = Math.max(peak, held.prompt)
-  }
-  return { points, peak }
+export function placeCandles(
+  spans: [number, number][],
+  { min, max, gap = 1, drift = 3 * max }: { min: number; max: number; gap?: number; drift?: number },
+): { left: number; width: number }[] {
+  let free = -Infinity
+  return spans.map(([start, end]) => {
+    const width = Math.min(max, Math.max(min, end - start))
+    const left = free > start && free - start <= drift ? free : start
+    free = Math.max(free, left + width + gap)
+    return { left, width }
+  })
 }

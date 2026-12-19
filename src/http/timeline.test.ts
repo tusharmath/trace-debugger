@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyseCache, cacheStats, summariseCache } from './cache'
+import { analyseCache, cacheCandle, cacheStats, summariseCache } from './cache'
 import { EMPTY_FILTERS, filterByRange, filterExchanges } from './filter'
 import type { JsonObject } from '@/types/trace'
 import type { Exchange } from './format'
@@ -7,7 +7,8 @@ import { groupExchanges } from './group'
 import { fixture } from './testing'
 import {
   buildTimeline,
-  cacheWave,
+  niceCeil,
+  placeCandles,
   clampRange,
   exchangeSpan,
   formatOffset,
@@ -291,27 +292,65 @@ describe('timeline model', () => {
   })
 })
 
-describe('cache wave', () => {
-  it('holds the last level between calls and sums calls that overlap', () => {
-    const { points, peak } = cacheWave([
-      { start: 0, end: 100, read: 80, write: 10, prompt: 100 },
-      { start: 200, end: 400, read: 0, write: 0, prompt: 50 },
-      { start: 300, end: 400, read: 20, write: 0, prompt: 20 },
+describe('cache candles', () => {
+  it('splits a request into what it read, wrote, sent uncached and missed', () => {
+    const grouping = groupExchanges([
+      call(0, 0, 100, { input_tokens: 10, cache_creation_input_tokens: 90 }),
+      call(1, 1000, 100, { input_tokens: 10, cache_read_input_tokens: 50, cache_creation_input_tokens: 70 }),
+      call(2, 2000, 100, { input_tokens: 130, cache_creation_input_tokens: 0 }),
+      call(3, 3000, 100, { input_tokens: 40 }),
     ])
-    expect(peak).toBe(100)
-    const at = (t: number) => points.find((p, i) => p.t <= t && (points[i + 1]?.t ?? Infinity) >= t)
-    expect(at(50)).toMatchObject({ read: 80, cached: 90, prompt: 100 })
-    // Idle between calls: the level of the last call holds.
-    expect(at(150)).toMatchObject({ read: 80, cached: 90, prompt: 100 })
-    expect(at(250)).toMatchObject({ read: 0, cached: 0, prompt: 50 })
-    expect(at(350)).toMatchObject({ read: 20, cached: 20, prompt: 70 })
-    expect(points.every((p, i) => i === 0 || p.t >= points[i - 1].t)).toBe(true)
+    const results = analyseCache(grouping)
+    const candle = (i: number) => cacheCandle(grouping.byIndex.get(i)!.call, results.get(i))
+    expect(candle(0)).toEqual({ prompt: 100, read: 0, write: 90, uncached: 10, missed: 0, verdict: 'cold' })
+    // Read 50 of the 90 the first call cached: 40 are missed.
+    expect(candle(1)).toEqual({ prompt: 130, read: 50, write: 70, uncached: 10, missed: 40, verdict: 'partial' })
+    expect(candle(2)).toEqual({ prompt: 130, read: 0, write: 0, uncached: 130, missed: 120, verdict: 'miss' })
+    // No cache counters: only the size of the prompt is known.
+    expect(candle(3)).toEqual({ prompt: 40, read: 0, write: 0, uncached: 40, missed: 0, verdict: null })
+    expect(cacheCandle(null, undefined)).toBeNull()
   })
 
-  it('draws a single call and ignores calls without a prompt', () => {
-    expect(cacheWave([{ start: 5, end: 5, read: 1, write: 0, prompt: 2 }]).points).toHaveLength(2)
-    expect(cacheWave([{ start: 0, end: 10, read: 0, write: 0, prompt: 0 }])).toEqual({ points: [], peak: 0 })
-    expect(cacheWave([])).toEqual({ points: [], peak: 0 })
+  it('stands candles side by side when their requests start together', () => {
+    const size = { min: 5, max: 11 }
+    // Wide enough apart: each stands at its start, as wide as it is long, within the limits.
+    expect(
+      placeCandles(
+        [
+          [0, 2],
+          [20, 28],
+          [100, 400],
+        ],
+        size,
+      ),
+    ).toEqual([
+      { left: 0, width: 5 },
+      { left: 20, width: 8 },
+      { left: 100, width: 11 },
+    ])
+    // Three that start within a few px: the later ones move right, one px apart.
+    expect(
+      placeCandles(
+        [
+          [10, 300],
+          [12, 300],
+          [13, 14],
+        ],
+        size,
+      ).map((c) => c.left),
+    ).toEqual([10, 22, 34])
+    // A crowd does not push a candle more than 33 px off its place: it overlaps instead.
+    const crowd = placeCandles(
+      Array.from({ length: 6 }, () => [0, 100] as [number, number]),
+      size,
+    )
+    expect(crowd.map((c) => c.left)).toEqual([0, 12, 24, 0, 0, 0])
+    expect(placeCandles([], size)).toEqual([])
+  })
+
+  it('rounds the top of the token axis up', () => {
+    expect([1, 7, 100, 101, 26_883, 42_582, 500_000].map(niceCeil)).toEqual([1, 8, 100, 150, 30_000, 50_000, 500_000])
+    expect([0, -5, NaN, Infinity].map(niceCeil)).toEqual([1, 1, 1, 1])
   })
 })
 
