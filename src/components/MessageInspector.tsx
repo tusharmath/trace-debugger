@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -174,18 +174,16 @@ function MessageSections({ message, thinking }: { message: TraceMessage; thinkin
       {hasText ? (
         <Prose text={contentText} />
       ) : (
-        <div className="border border-border px-2 py-2 text-xs text-muted-foreground">
-          No text in this message.
-        </div>
+        <div className="py-3 text-xs text-muted-foreground">No text in this message.</div>
       )}
       {thinking.map((text, i) => (
-        <div key={i}>
+        <Fragment key={i}>
           <SectionTitle
             title={thinking.length > 1 ? `Thinking ${i + 1} / ${thinking.length}` : 'Thinking'}
             text={text}
           />
           <Prose text={text} />
-        </div>
+        </Fragment>
       ))}
       {toolCalls.length > 0 && (
         <>
@@ -223,12 +221,13 @@ function ContentView({ message }: { message: TraceMessage }) {
     content.every((b) => isTextBlock(b)) &&
     contentText.length > 0
   // Thinking and tool calls sit next to the text, so the message is shown in
-  // sections. Tool-result messages carry no prose of their own and stay as is.
+  // sections. A turn carrying tool results stays as is: the sections have no
+  // place for a result, and it must not disappear behind the text.
+  const hasToolResults = message.events.some((e) => e.kind === 'tool_result')
   const sectioned =
     message.role !== 'tool' &&
-    (thinking.length > 0 ||
-      message.toolCalls.length > 0 ||
-      (isStructured && !textOnly && contentText.trim().length > 0))
+    !hasToolResults &&
+    (thinking.length > 0 || message.toolCalls.length > 0)
   const showAsProse = !isStructured || textOnly
   const md = showAsProse && looksLikeMarkdown(contentText)
   // Mixed content has no separate `structured` mode: its `raw` is the JSON tree.
@@ -295,7 +294,7 @@ function ContentView({ message }: { message: TraceMessage }) {
           </pre>
         )
       ) : sectioned ? (
-        <MessageSections message={message} thinking={thinking} />
+        <MessageSections key={message.id} message={message} thinking={thinking} />
       ) : !showAsProse ? (
         <JsonViewer value={content!} label="content" />
       ) : blocks && blocks.length > 1 ? (
