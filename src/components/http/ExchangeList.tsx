@@ -37,7 +37,16 @@ interface ExchangeListProps {
 
 const COLUMNS = 'grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_2.25rem_4.25rem_3.75rem_3.75rem_3.75rem_4rem]'
 
-export function ExchangeList({ grouping, filters, onFilters, range, onRange, cache, selected, onSelect }: ExchangeListProps) {
+export function ExchangeList({
+  grouping,
+  filters,
+  onFilters,
+  range,
+  onRange,
+  cache,
+  selected,
+  onSelect,
+}: ExchangeListProps) {
   const hosts = useMemo(
     () => [...new Set(grouping.ordered.map((a) => parseUrl(a.exchange.url).host))].sort(),
     [grouping],
@@ -99,7 +108,12 @@ export function ExchangeList({ grouping, filters, onFilters, range, onRange, cac
           </select>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <ToggleGroup type="multiple" value={filters.vendors} onValueChange={(v) => onFilters({ ...filters, vendors: v })} className="gap-0 rounded-none">
+          <ToggleGroup
+            type="multiple"
+            value={filters.vendors}
+            onValueChange={(v) => onFilters({ ...filters, vendors: v })}
+            className="gap-0 rounded-none"
+          >
             {VENDORS.map((v) => (
               <ToggleGroupItem
                 key={v}
@@ -111,9 +125,18 @@ export function ExchangeList({ grouping, filters, onFilters, range, onRange, cac
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <ToggleGroup type="multiple" value={filters.outcomes} onValueChange={(v) => onFilters({ ...filters, outcomes: v })} className="gap-0 rounded-none">
+          <ToggleGroup
+            type="multiple"
+            value={filters.outcomes}
+            onValueChange={(v) => onFilters({ ...filters, outcomes: v })}
+            className="gap-0 rounded-none"
+          >
             {OUTCOMES.map((o) => (
-              <ToggleGroupItem key={o} value={o} className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]">
+              <ToggleGroupItem
+                key={o}
+                value={o}
+                className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]"
+              >
                 {o}
                 {outcomeCounts.get(o) ? <span className="text-muted-foreground"> {outcomeCounts.get(o)}</span> : null}
               </ToggleGroupItem>
@@ -136,7 +159,12 @@ export function ExchangeList({ grouping, filters, onFilters, range, onRange, cac
           </span>
         </div>
       </div>
-      <div className={cn('grid shrink-0 gap-x-1.5 border-b border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground', COLUMNS)}>
+      <div
+        className={cn(
+          'grid shrink-0 gap-x-1.5 border-b border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground',
+          COLUMNS,
+        )}
+      >
         <span />
         <span>method</span>
         <span>host + path</span>
@@ -144,11 +172,15 @@ export function ExchangeList({ grouping, filters, onFilters, range, onRange, cac
         <span>outcome</span>
         <span className="text-right">ttfb</span>
         <span className="text-right">total</span>
-        <span className="text-right" title="Share of the prompt read from the cache">cache</span>
+        <span className="text-right" title="Share of the prompt read from the cache">
+          cache
+        </span>
         <span className="text-right">size</span>
       </div>
       <div ref={list} role="listbox" aria-label="Exchanges" className="min-h-0 flex-1 overflow-y-auto">
-        {visible.length === 0 && <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>}
+        {visible.length === 0 && (
+          <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>
+        )}
         {visible.map(({ exchange, call }) => {
           const { host, pathAndQuery } = parseUrl(exchange.url)
           const size = exchange.sizes.request + (exchange.sizes.response ?? 0)
@@ -180,7 +212,9 @@ export function ExchangeList({ grouping, filters, onFilters, range, onRange, cac
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(ttfb(exchange))}</span>
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(exchange.duration_ms)}</span>
               <CacheCell result={cache.get(exchange.index)} />
-              <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">{formatBytes(size)}</span>
+              <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">
+                {formatBytes(size)}
+              </span>
             </div>
           )
         })}

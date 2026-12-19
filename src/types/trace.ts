@@ -1,12 +1,6 @@
 /** The message model the conversation views render; vendor adapters build it. */
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue }
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
 export type JsonObject = { [key: string]: JsonValue }
 
@@ -18,12 +12,7 @@ interface RawRecord {
   data: JsonObject
 }
 
-export type MessageRole =
-  | 'user'
-  | 'assistant'
-  | 'system'
-  | 'tool'
-  | 'unknown'
+export type MessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'unknown'
 
 export interface ToolCall {
   id?: string

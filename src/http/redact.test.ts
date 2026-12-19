@@ -79,7 +79,8 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
     const names = headers.map(([n]) => n)
     expect(names).not.toContain('chatgpt-account-id')
     expect(names).not.toContain('x-my-ratelimit-thing')
-    for (const n of names) expect(n).toMatch(/^(content-type|set-cookie|x-ratelimit-owner|anthropic-ratelimit-[a-z-]+|x-redacted-\d+)$/)
+    for (const n of names)
+      expect(n).toMatch(/^(content-type|set-cookie|x-ratelimit-owner|anthropic-ratelimit-[a-z-]+|x-redacted-\d+)$/)
     // The same unknown name gets the same number across exchanges (x-custom-auth, referer, user-agent).
     const req = (i: number) => redacted.exchanges[i].request.headers.map(([n]) => n)
     expect(req(0).slice(3, 6)).toEqual(req(7).slice(3, 6))
@@ -92,7 +93,20 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
     const allowed: Record<string, string[]> = {
       header: ['type', 'format', 'version', 'started_at', 'forge_version', 'host', 'redacted'],
       blob: ['type', 'hash', 'value'],
-      exchange: ['type', 'id', 'started_at', 'method', 'url', 'request', 'response', 'headers_ms', 'first_byte_ms', 'duration_ms', 'outcome', 'error'],
+      exchange: [
+        'type',
+        'id',
+        'started_at',
+        'method',
+        'url',
+        'request',
+        'response',
+        'headers_ms',
+        'first_byte_ms',
+        'duration_ms',
+        'outcome',
+        'error',
+      ],
       footer: ['type', 'stopped_at', 'exchanges'],
     }
     for (const raw of text.trim().split('\n')) {
@@ -114,8 +128,12 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
     expect(redacted.exchanges[8].url).toBe(
       'https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=[redacted]&[redacted]',
     )
-    expect(redacted.exchanges[9].url).toBe('https://contoso.openai.azure.com/openai/deployments/[redacted]/chat/completions?api-version=[redacted]')
-    expect(redacted.exchanges[10].url).toBe('https://llm.gateway.dev/tenants/[redacted]/orgs/[redacted]/v1/chat/completions')
+    expect(redacted.exchanges[9].url).toBe(
+      'https://contoso.openai.azure.com/openai/deployments/[redacted]/chat/completions?api-version=[redacted]',
+    )
+    expect(redacted.exchanges[10].url).toBe(
+      'https://llm.gateway.dev/tenants/[redacted]/orgs/[redacted]/v1/chat/completions',
+    )
     expect(redacted.exchanges[11].url).toBe('https://files.example.com/[redacted]?[redacted]')
     expect(redacted.exchanges[12].url).toBe('https://files.example.com/[redacted]/[redacted]')
   })
@@ -129,7 +147,9 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
   it('redacts the URL query, non-model paths, the machine id and errors', () => {
     expect(redacted.header.host).toBe('machine:[redacted]')
     expect(redacted.exchanges[0].url).toBe('https://api.anthropic.com/v1/messages?beta=[redacted]')
-    expect(redacted.exchanges[4].url).toBe('https://api.github.com/repos/[redacted]/[redacted]?per_page=[redacted]&token=[redacted]')
+    expect(redacted.exchanges[4].url).toBe(
+      'https://api.github.com/repos/[redacted]/[redacted]?per_page=[redacted]&token=[redacted]',
+    )
     expect(redacted.exchanges[1].error).toBe('connection reset: [redacted]')
   })
 
@@ -144,7 +164,11 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
   })
 
   it('redacts a blob with the spec of the position it is used at', () => {
-    const blob = redacted.source.find((l) => l.value.type === 'blob')!.value.value as { type: string; name: string; input: object }
+    const blob = redacted.source.find((l) => l.value.type === 'blob')!.value.value as {
+      type: string
+      name: string
+      input: object
+    }
     expect(blob.type).toBe('tool_use')
     expect(blob.name).toBe('write')
     expect(JSON.stringify(blob.input)).not.toMatch(/LEAK/)
@@ -152,7 +176,14 @@ describe('redactTrace: no marker survives (C1, C2, C3)', () => {
 })
 
 describe('redactTrace on the vendor fixtures', () => {
-  for (const name of ['anthropic.jsonl', 'openai-chat.jsonl', 'openai-responses.jsonl', 'gemini.jsonl', 'blobs.jsonl', 'outcomes.jsonl']) {
+  for (const name of [
+    'anthropic.jsonl',
+    'openai-chat.jsonl',
+    'openai-responses.jsonl',
+    'gemini.jsonl',
+    'blobs.jsonl',
+    'outcomes.jsonl',
+  ]) {
     it(`keeps the shape and removes the text: ${name}`, () => {
       const original = fixture(name)
       const text = redactTrace(original)
@@ -174,7 +205,23 @@ describe('redactTrace on the vendor fixtures', () => {
         expect(detectVendor(e)).toBe(detectVendor(o))
         expect(e.response?.events?.map((r) => r[0])).toEqual(o.response?.events?.map((r) => r[0]))
       })
-      for (const secret of ['Forge, a coding agent', 'README', 'reading it', '日本語', 'List files', 'a.txt', 'Patched', 'Fix the bug', 'Pune', 'AAAA', 'BBBB', 'tell me', 'half an ans', 'tailcallhq', 'Overloaded']) {
+      for (const secret of [
+        'Forge, a coding agent',
+        'README',
+        'reading it',
+        '日本語',
+        'List files',
+        'a.txt',
+        'Patched',
+        'Fix the bug',
+        'Pune',
+        'AAAA',
+        'BBBB',
+        'tell me',
+        'half an ans',
+        'tailcallhq',
+        'Overloaded',
+      ]) {
         expect(text).not.toContain(secret)
       }
     })
@@ -189,13 +236,19 @@ describe('redactTrace on the vendor fixtures', () => {
 
 describe('pieces', () => {
   it('redactUrl keeps model paths and query names only', () => {
-    expect(redactUrl('https://h.dev/v1/models/x:streamGenerateContent?alt=sse&key=K', true)).toBe('https://h.dev/v1/models/x:streamGenerateContent?alt=[redacted]&key=[redacted]')
-    expect(redactUrl('https://api.github.com/repos/o/r/pulls', false)).toBe('https://api.github.com/repos/[redacted]/[redacted]/[redacted]')
+    expect(redactUrl('https://h.dev/v1/models/x:streamGenerateContent?alt=sse&key=K', true)).toBe(
+      'https://h.dev/v1/models/x:streamGenerateContent?alt=[redacted]&key=[redacted]',
+    )
+    expect(redactUrl('https://api.github.com/repos/o/r/pulls', false)).toBe(
+      'https://api.github.com/repos/[redacted]/[redacted]/[redacted]',
+    )
     expect(redactUrl('not a url', false)).toBe('[redacted]')
     expect(redactUrl('https://api.github.com/repos', false)).toBe('https://api.github.com/repos')
     expect(redactUrl('https://h.dev/abcdef1234567', false)).toBe('https://h.dev/[redacted]')
     expect(redactUrl('https://h.dev/hunter', false)).toBe('https://h.dev/[redacted]')
-    expect(redactUrl('https://h.dev/v1/x?a%20b=1&ok=2&=3', true)).toBe('https://h.dev/v1/x?[redacted]&ok=[redacted]&[redacted]')
+    expect(redactUrl('https://h.dev/v1/x?a%20b=1&ok=2&=3', true)).toBe(
+      'https://h.dev/v1/x?[redacted]&ok=[redacted]&[redacted]',
+    )
   })
 
   it('redactError keeps only a short error class', () => {
@@ -220,27 +273,45 @@ describe('pieces', () => {
 })
 
 describe('metadata.user_id sessions (M4)', () => {
-  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const HEADER =
+    '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
   const anthropic = (id: string, userId: string, text: string) =>
     JSON.stringify({
-      type: 'exchange', id, started_at: `2026-12-14T06:00:0${id}.000Z`, method: 'POST', url: 'https://api.anthropic.com/v1/messages',
-      request: { headers: [['content-type', 'application/json']], body: { model: 'm', max_tokens: 5, metadata: { user_id: userId }, messages: [{ role: 'user', content: text }] } },
-      duration_ms: 1, outcome: 'complete',
+      type: 'exchange',
+      id,
+      started_at: `2026-12-14T06:00:0${id}.000Z`,
+      method: 'POST',
+      url: 'https://api.anthropic.com/v1/messages',
+      request: {
+        headers: [['content-type', 'application/json']],
+        body: { model: 'm', max_tokens: 5, metadata: { user_id: userId }, messages: [{ role: 'user', content: text }] },
+      },
+      duration_ms: 1,
+      outcome: 'complete',
     })
   const uuid = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
 
   for (const [form, make] of [
-    ['JSON', (n: number) => JSON.stringify({ device_id: 'LEAK_DEVICE', account_uuid: 'LEAK_ACCOUNT', session_id: uuid(n) })],
+    [
+      'JSON',
+      (n: number) => JSON.stringify({ device_id: 'LEAK_DEVICE', account_uuid: 'LEAK_ACCOUNT', session_id: uuid(n) }),
+    ],
     ['underscore', (n: number) => `user_LEAKHASH_account_LEAKACCOUNT_session_${uuid(n)}`],
   ] as const) {
     it(`keeps calls grouped only by user_id in one group after redaction (${form} form)`, () => {
       // Different first messages: only the session can group calls 1 and 3.
-      const lines = [HEADER, anthropic('1', make(1), 'first'), anthropic('2', make(2), 'other'), anthropic('3', make(1), 'third')]
+      const lines = [
+        HEADER,
+        anthropic('1', make(1), 'first'),
+        anthropic('2', make(2), 'other'),
+        anthropic('3', make(1), 'third'),
+      ]
       const original = readTrace(lines.join('\n') + '\n', 'u')
       const redactedText = redactTrace(original)
       expect(redactedText).not.toMatch(/LEAK|aaaa-bbbb/)
       const redacted = readTrace(redactedText, 'u')
-      const shape = (t: typeof original) => groupExchanges(t.exchanges).groups.map((g) => [g.label, g.exchanges.map((a) => a.exchange.index)])
+      const shape = (t: typeof original) =>
+        groupExchanges(t.exchanges).groups.map((g) => [g.label, g.exchanges.map((a) => a.exchange.index)])
       expect(shape(original).map(([, x]) => x)).toEqual([[0, 2], [1]])
       expect(shape(redacted)).toEqual([
         ['x-claude-code-session-id:session-1', [0, 2]],
@@ -260,19 +331,29 @@ describe('metadata.user_id sessions (M4)', () => {
 })
 
 describe('schema details', () => {
-  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const HEADER =
+    '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
   const one = (body: object) =>
     readTrace(
       `${HEADER}\n${JSON.stringify({ type: 'exchange', id: '1', started_at: '2026-12-14T06:00:01.000Z', method: 'POST', url: 'https://api.anthropic.com/v1/messages', request: { headers: [['content-type', 'application/json']], body }, duration_ms: 1, outcome: 'complete' })}\n`,
       'x',
     )
-  const redactedBody = (body: object) => readTrace(redactTrace(one(body)), 'x').exchanges[0].request.body as Record<string, unknown>
+  const redactedBody = (body: object) =>
+    readTrace(redactTrace(one(body)), 'x').exchanges[0].request.body as Record<string, unknown>
 
   it('keeps id and name only on tool blocks', () => {
     const body = redactedBody({
       model: 'm',
       max_tokens: 64,
-      messages: [{ role: 'assistant', content: [{ type: 'text', text: 't', id: 'LEAKID1', name: 'LEAKNAME1' }, { type: 'tool_use', id: 'toolu_1', name: 'read', input: {} }] }],
+      messages: [
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 't', id: 'LEAKID1', name: 'LEAKNAME1' },
+            { type: 'tool_use', id: 'toolu_1', name: 'read', input: {} },
+          ],
+        },
+      ],
     })
     const blocks = (body.messages as { content: Record<string, unknown>[] }[])[0].content
     // On a text block id and name are unknown keys: opaque, names included.
@@ -289,10 +370,24 @@ describe('schema details', () => {
 })
 
 describe('follow-up minors', () => {
-  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const HEADER =
+    '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
   const trace = (...exchanges: object[]) =>
     readTrace(
-      [HEADER, ...exchanges.map((e, i) => JSON.stringify({ type: 'exchange', id: String(i + 1), started_at: `2026-12-14T06:00:0${i + 1}.000Z`, method: 'POST', duration_ms: 1, outcome: 'complete', ...e }))].join('\n') + '\n',
+      [
+        HEADER,
+        ...exchanges.map((e, i) =>
+          JSON.stringify({
+            type: 'exchange',
+            id: String(i + 1),
+            started_at: `2026-12-14T06:00:0${i + 1}.000Z`,
+            method: 'POST',
+            duration_ms: 1,
+            outcome: 'complete',
+            ...e,
+          }),
+        ),
+      ].join('\n') + '\n',
       'x',
     )
   const json = [['content-type', 'application/json']]
@@ -300,7 +395,10 @@ describe('follow-up minors', () => {
   it('a body with contents is Gemini only when every item has parts (1)', () => {
     const t = trace(
       { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: ['LEAK_DOC'] } } },
-      { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: [{ role: 'user', parts: [{ text: 'q' }] }] } } },
+      {
+        url: 'https://svc.example.com/rpc',
+        request: { headers: json, body: { contents: [{ role: 'user', parts: [{ text: 'q' }] }] } },
+      },
       { url: 'https://svc.example.com/rpc', request: { headers: json, body: { contents: [] } } },
     )
     expect(t.exchanges.map(detectVendor)).toEqual([null, 'gemini', null])
@@ -313,23 +411,43 @@ describe('follow-up minors', () => {
         headers: json,
         body: {
           contents: [{ role: 'user', parts: [{ text: 'q' }] }],
-          generationConfig: { thinkingConfig: { includeThoughts: true, thinkingBudget: 512, thinkingLevel: 'high', LEAKKEY: 'LEAKVAL' } },
-          generation_config: { thinking_config: { include_thoughts: false, thinking_budget: 64, thinking_level: 'low', leak_key: 7 } },
+          generationConfig: {
+            thinkingConfig: { includeThoughts: true, thinkingBudget: 512, thinkingLevel: 'high', LEAKKEY: 'LEAKVAL' },
+          },
+          generation_config: {
+            thinking_config: { include_thoughts: false, thinking_budget: 64, thinking_level: 'low', leak_key: 7 },
+          },
         },
       },
     })
     const text = redactTrace(t)
     expect(text).not.toMatch(/LEAK|leak_key/)
-    const body = readTrace(text, 'x').exchanges[0].request.body as Record<string, Record<string, Record<string, unknown>>>
-    expect(body.generationConfig.thinkingConfig).toEqual({ includeThoughts: true, thinkingBudget: 512, thinkingLevel: 'high', xxxxxxx: 'xxxxxxx' })
-    expect(body.generation_config.thinking_config).toEqual({ include_thoughts: false, thinking_budget: 64, thinking_level: 'low', xxxxxxxx: 0 })
+    const body = readTrace(text, 'x').exchanges[0].request.body as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >
+    expect(body.generationConfig.thinkingConfig).toEqual({
+      includeThoughts: true,
+      thinkingBudget: 512,
+      thinkingLevel: 'high',
+      xxxxxxx: 'xxxxxxx',
+    })
+    expect(body.generation_config.thinking_config).toEqual({
+      include_thoughts: false,
+      thinking_budget: 64,
+      thinking_level: 'low',
+      xxxxxxxx: 0,
+    })
   })
 
   it('redacts a Vertex endpoint id but keeps the :method, so it is still Gemini (3)', () => {
-    const url = 'https://us-central1-aiplatform.googleapis.com/v1/projects/LEAKPROJ/locations/us-central1/endpoints/LEAKENDPOINT:streamGenerateContent?alt=sse'
+    const url =
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/LEAKPROJ/locations/us-central1/endpoints/LEAKENDPOINT:streamGenerateContent?alt=sse'
     const t = trace({ url, request: { headers: json, body: { contents: [{ role: 'user', parts: [{ text: 'q' }] }] } } })
     const redacted = readTrace(redactTrace(t), 'x').exchanges[0]
-    expect(redacted.url).toBe('https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/endpoints/[redacted]:streamGenerateContent?alt=[redacted]')
+    expect(redacted.url).toBe(
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/endpoints/[redacted]:streamGenerateContent?alt=[redacted]',
+    )
     expect(detectVendor(redacted)).toBe('gemini')
   })
 
@@ -359,17 +477,34 @@ describe('follow-up minors', () => {
   it("keeps a '[removed]' header's name only for the recorder's credential headers (5)", () => {
     const t = trace({
       url: 'https://api.anthropic.com/v1/messages',
-      request: { headers: [...json, ['x-leakname-token', '[removed]'], ['authorization', '[removed]'], ['chatgpt-account-id', '[removed]']], body: { model: 'm', messages: [{ role: 'user', content: 'q' }] } },
+      request: {
+        headers: [
+          ...json,
+          ['x-leakname-token', '[removed]'],
+          ['authorization', '[removed]'],
+          ['chatgpt-account-id', '[removed]'],
+        ],
+        body: { model: 'm', messages: [{ role: 'user', content: 'q' }] },
+      },
     })
     const headers = readTrace(redactTrace(t), 'x').exchanges[0].request.headers
-    expect(headers).toEqual([['content-type', 'application/json'], ['x-redacted-1', '[redacted]'], ['authorization', '[removed]'], ['chatgpt-account-id', '[removed]']])
+    expect(headers).toEqual([
+      ['content-type', 'application/json'],
+      ['x-redacted-1', '[redacted]'],
+      ['authorization', '[removed]'],
+      ['chatgpt-account-id', '[removed]'],
+    ])
   })
 
   it('drops a body_meta without a numeric size (6)', () => {
     const t = trace({
       url: 'https://example.com/f',
       request: { headers: [], body_meta: {} },
-      response: { status: 200, headers: [], body_meta: { content_type: 'image/png', size: 3, sha256: 'ab'.repeat(32) } },
+      response: {
+        status: 200,
+        headers: [],
+        body_meta: { content_type: 'image/png', size: 3, sha256: 'ab'.repeat(32) },
+      },
     })
     const raw = JSON.parse(redactTrace(t).trim().split('\n')[1]) as { request: object; response: { body_meta: object } }
     expect(raw.request).toEqual({ headers: [] })
@@ -378,10 +513,20 @@ describe('follow-up minors', () => {
 })
 
 describe('a blob used at positions with different specs', () => {
-  const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
+  const HEADER =
+    '{"type":"header","format":"forge-http-trace","version":1,"started_at":"2026-12-14T06:00:00.000Z","forge_version":"1","host":"local"}'
   const json = [['content-type', 'application/json']]
   const exchange = (id: number, url: string, body: object) =>
-    JSON.stringify({ type: 'exchange', id: String(id), started_at: `2026-12-14T06:00:0${id}.000Z`, method: 'POST', url, request: { headers: json, body }, duration_ms: 1, outcome: 'complete' })
+    JSON.stringify({
+      type: 'exchange',
+      id: String(id),
+      started_at: `2026-12-14T06:00:0${id}.000Z`,
+      method: 'POST',
+      url,
+      request: { headers: json, body },
+      duration_ms: 1,
+      outcome: 'complete',
+    })
   /**
    * One text block (blob b1) used as an Anthropic content block and as an
    * OpenAI chat content part. It also carries fields only one side keeps:
@@ -398,8 +543,15 @@ describe('a blob used at positions with different specs', () => {
   const lines = [
     HEADER,
     JSON.stringify({ type: 'blob', hash: 'sha256:b1', value: block }),
-    exchange(1, 'https://api.anthropic.com/v1/messages', { model: 'claude', max_tokens: 1, messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }] }),
-    exchange(2, 'https://gateway.example.com/v1/chat/completions', { model: 'gpt', messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }] }),
+    exchange(1, 'https://api.anthropic.com/v1/messages', {
+      model: 'claude',
+      max_tokens: 1,
+      messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }],
+    }),
+    exchange(2, 'https://gateway.example.com/v1/chat/completions', {
+      model: 'gpt',
+      messages: [{ role: 'user', content: [{ $blob: 'sha256:b1' }] }],
+    }),
   ]
   const original = readTrace(lines.join('\n') + '\n', 'shared')
   const text = redactTrace(original)
@@ -409,7 +561,10 @@ describe('a blob used at positions with different specs', () => {
     expect(redactedBlob.type).toBe('text')
     expect(redactedBlob.text).toBe(placeholder(block.text))
     const back = readTrace(text, 'shared')
-    expect(back.exchanges.map((e) => modelCall(e)!.messages[0].contentText)).toEqual([placeholder(block.text), placeholder(block.text)])
+    expect(back.exchanges.map((e) => modelCall(e)!.messages[0].contentText)).toEqual([
+      placeholder(block.text),
+      placeholder(block.text),
+    ])
   })
 
   it('drops what only one spec keeps, field names included', () => {
@@ -420,7 +575,12 @@ describe('a blob used at positions with different specs', () => {
   })
 
   it('is the same whichever position is seen first', () => {
-    const swapped = [lines[0], lines[1], lines[3].replace('"id":"2"', '"id":"1"').replace(':02.', ':01.'), lines[2].replace('"id":"1"', '"id":"2"').replace(':01.', ':02.')]
+    const swapped = [
+      lines[0],
+      lines[1],
+      lines[3].replace('"id":"2"', '"id":"1"').replace(':02.', ':01.'),
+      lines[2].replace('"id":"1"', '"id":"2"').replace(':01.', ':02.'),
+    ]
     const other = redactTrace(readTrace(swapped.join('\n') + '\n', 'shared'))
     expect(JSON.parse(other.trim().split('\n')[1]).value).toEqual(redactedBlob)
   })
@@ -436,7 +596,10 @@ describe('meetSpecs', () => {
     expect(meetSpecs('enum', 'session', memo)).toBe('scalar')
     expect(meetSpecs('keep', { kind: 'items', item: 'keep' }, memo)).toBe('opaque')
     expect(meetSpecs({ kind: 'items', item: 'keep' }, { kind: 'obj', fields: {} }, memo)).toBe('opaque')
-    const a = { kind: 'obj' as const, fields: { type: 'keep' as const, only_a: 'keep' as const, both: 'scalar' as const } }
+    const a = {
+      kind: 'obj' as const,
+      fields: { type: 'keep' as const, only_a: 'keep' as const, both: 'scalar' as const },
+    }
     const b = { kind: 'obj' as const, fields: { type: 'enum' as const, both: 'opaque' as const } }
     expect(meetSpecs(a, b, memo)).toEqual({ kind: 'obj', fields: { type: 'enum', both: 'opaque' } })
   })
@@ -480,16 +643,25 @@ describe('meetSpecs', () => {
 
 describe('id segments with a colon (3)', () => {
   it('redacts a domain-scoped project id whole', () => {
-    expect(redactUrl('https://us-central1-aiplatform.googleapis.com/v1/projects/acme.com:LEAKSECRET/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent', true)).toBe(
+    expect(
+      redactUrl(
+        'https://us-central1-aiplatform.googleapis.com/v1/projects/acme.com:LEAKSECRET/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent',
+        true,
+      ),
+    ).toBe(
       'https://us-central1-aiplatform.googleapis.com/v1/projects/[redacted]/locations/[redacted]/publishers/google/models/gemini-2.5-pro:generateContent',
     )
   })
   it('redacts a colon tenant id whole', () => {
-    expect(redactUrl('https://gw.dev/tenants/LEAKTENANT:LEAKSUB/v1/chat/completions', true)).toBe('https://gw.dev/tenants/[redacted]/v1/chat/completions')
+    expect(redactUrl('https://gw.dev/tenants/LEAKTENANT:LEAKSUB/v1/chat/completions', true)).toBe(
+      'https://gw.dev/tenants/[redacted]/v1/chat/completions',
+    )
     expect(redactUrl('https://h.dev/v1/projects/p1:batch/x', true)).toBe('https://h.dev/v1/projects/[redacted]/x')
   })
   it('keeps only a known model RPC suffix on the last segment', () => {
     expect(redactUrl('https://h.dev/v1/endpoints/LEAKID:LEAKRPC', true)).toBe('https://h.dev/v1/endpoints/[redacted]')
-    expect(redactUrl('https://h.dev/v1/endpoints/LEAKID:rawPredict', true)).toBe('https://h.dev/v1/endpoints/[redacted]:rawPredict')
+    expect(redactUrl('https://h.dev/v1/endpoints/LEAKID:rawPredict', true)).toBe(
+      'https://h.dev/v1/endpoints/[redacted]:rawPredict',
+    )
   })
 })

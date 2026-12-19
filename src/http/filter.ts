@@ -18,7 +18,11 @@ export const EMPTY_FILTERS: ExchangeFilters = { query: '', host: '', vendors: []
  * Exchanges that pass the filters, in start order. With a `range` (the
  * timeline's window), only exchanges that overlap it pass.
  */
-export function filterExchanges(grouping: Grouping, filters: ExchangeFilters, range: TimeRange | null = null): AnalysedExchange[] {
+export function filterExchanges(
+  grouping: Grouping,
+  filters: ExchangeFilters,
+  range: TimeRange | null = null,
+): AnalysedExchange[] {
   const q = filters.query.toLowerCase()
   return grouping.ordered.filter(({ exchange, call }) => {
     const { host } = parseUrl(exchange.url)
@@ -34,7 +38,11 @@ export function filterExchanges(grouping: Grouping, filters: ExchangeFilters, ra
       const span = exchangeSpan(exchange)
       if (!span || !overlaps(span, range)) return false
     }
-    if (q && !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)) return false
+    if (
+      q &&
+      !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)
+    )
+      return false
     return true
   })
 }

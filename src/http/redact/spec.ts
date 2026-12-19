@@ -98,7 +98,9 @@ const ANTHROPIC_TOOL_BLOCKS = new Set(['tool_use', 'server_tool_use', 'mcp_tool_
 
 const anthropicBlock: Spec = {
   kind: 'by-type',
-  cases: Object.fromEntries([...ANTHROPIC_TOOL_BLOCKS].map((t) => [t, obj({ ...blockFields, id: 'keep', name: 'keep' })])),
+  cases: Object.fromEntries(
+    [...ANTHROPIC_TOOL_BLOCKS].map((t) => [t, obj({ ...blockFields, id: 'keep', name: 'keep' })]),
+  ),
   otherwise: obj(blockFields),
 }
 
@@ -122,7 +124,9 @@ const ANTHROPIC = {
     model: 'keep',
     system: items(anthropicBlock),
     messages: items(anthropicMessage),
-    tools: items(obj({ name: 'keep', type: 'keep', description: 'scalar', input_schema: 'opaque', cache_control: cacheControl })),
+    tools: items(
+      obj({ name: 'keep', type: 'keep', description: 'scalar', input_schema: 'opaque', cache_control: cacheControl }),
+    ),
     tool_choice: obj({ type: 'enum', name: 'keep', disable_parallel_tool_use: 'scalar' }),
     thinking: obj({ type: 'enum', budget_tokens: 'scalar' }),
     metadata: obj({ user_id: 'scalar' }),
@@ -153,8 +157,19 @@ const ANTHROPIC = {
 
 /* ---------- OpenAI Chat Completions ---------- */
 
-const chatPart = obj({ type: 'keep', text: 'scalar', image_url: obj({ url: 'scalar', detail: 'enum' }), input_audio: 'opaque', file: 'opaque' })
-const chatToolCall = obj({ id: 'keep', type: 'keep', index: 'scalar', function: obj({ name: 'keep', arguments: 'scalar' }) })
+const chatPart = obj({
+  type: 'keep',
+  text: 'scalar',
+  image_url: obj({ url: 'scalar', detail: 'enum' }),
+  input_audio: 'opaque',
+  file: 'opaque',
+})
+const chatToolCall = obj({
+  id: 'keep',
+  type: 'keep',
+  index: 'scalar',
+  function: obj({ name: 'keep', arguments: 'scalar' }),
+})
 const chatMessage = obj({
   role: 'keep',
   content: items(chatPart),
@@ -165,7 +180,13 @@ const chatMessage = obj({
   reasoning: 'scalar',
   refusal: 'scalar',
 })
-const chatChoice = obj({ index: 'scalar', finish_reason: 'enum', message: chatMessage, delta: chatMessage, logprobs: 'opaque' })
+const chatChoice = obj({
+  index: 'scalar',
+  finish_reason: 'enum',
+  message: chatMessage,
+  delta: chatMessage,
+  logprobs: 'opaque',
+})
 const chatReply = obj({
   id: 'keep',
   object: 'keep',
@@ -184,7 +205,12 @@ const OPENAI_CHAT = {
     ...PARAMS,
     model: 'keep',
     messages: items(chatMessage),
-    tools: items(obj({ type: 'keep', function: obj({ name: 'keep', description: 'scalar', parameters: 'opaque', strict: 'scalar' }) })),
+    tools: items(
+      obj({
+        type: 'keep',
+        function: obj({ name: 'keep', description: 'scalar', parameters: 'opaque', strict: 'scalar' }),
+      }),
+    ),
     tool_choice: obj({ type: 'enum', function: obj({ name: 'keep' }) }),
     reasoning_effort: 'enum',
     reasoning: obj({ effort: 'enum', enabled: 'scalar', max_tokens: 'scalar' }),
@@ -200,7 +226,15 @@ const OPENAI_CHAT = {
 
 /* ---------- OpenAI Responses ---------- */
 
-const responsesPart = obj({ type: 'keep', text: 'scalar', annotations: 'opaque', image_url: 'scalar', file_id: 'scalar', detail: 'enum', logprobs: 'opaque' })
+const responsesPart = obj({
+  type: 'keep',
+  text: 'scalar',
+  annotations: 'opaque',
+  image_url: 'scalar',
+  file_id: 'scalar',
+  detail: 'enum',
+  logprobs: 'opaque',
+})
 const responsesItemFields: Record<string, Spec> = {
   type: 'keep',
   role: 'keep',
@@ -222,7 +256,14 @@ const responsesItem: Spec = {
   cases: Object.fromEntries([...CALL_TYPES].map((t) => [t, obj({ ...responsesItemFields, name: 'keep' })])),
   otherwise: obj(responsesItemFields),
 }
-const responsesTool = obj({ type: 'keep', name: 'keep', description: 'scalar', parameters: 'opaque', format: 'opaque', strict: 'scalar' })
+const responsesTool = obj({
+  type: 'keep',
+  name: 'keep',
+  description: 'scalar',
+  parameters: 'opaque',
+  format: 'opaque',
+  strict: 'scalar',
+})
 const responsesFields: Record<string, Spec> = {
   ...PARAMS,
   id: 'keep',
@@ -275,27 +316,39 @@ const geminiCall = obj({ name: 'keep', id: 'keep', args: 'opaque' })
 const geminiResponse = obj({ name: 'keep', id: 'keep', response: 'opaque' })
 const geminiInline = obj({ mimeType: 'keep', mime_type: 'keep', data: 'scalar' })
 const geminiFile = obj({ mimeType: 'keep', mime_type: 'keep', fileUri: 'scalar', file_uri: 'scalar' })
-const geminiPart = obj(
-  {
-    text: 'scalar',
-    thought: 'scalar',
-    thoughtSignature: 'scalar',
-    thought_signature: 'scalar',
-    functionCall: geminiCall,
-    function_call: geminiCall,
-    functionResponse: geminiResponse,
-    function_response: geminiResponse,
-    inlineData: geminiInline,
-    inline_data: geminiInline,
-    fileData: geminiFile,
-    file_data: geminiFile,
-  },
-)
+const geminiPart = obj({
+  text: 'scalar',
+  thought: 'scalar',
+  thoughtSignature: 'scalar',
+  thought_signature: 'scalar',
+  functionCall: geminiCall,
+  function_call: geminiCall,
+  functionResponse: geminiResponse,
+  function_response: geminiResponse,
+  inlineData: geminiInline,
+  inline_data: geminiInline,
+  fileData: geminiFile,
+  file_data: geminiFile,
+})
 const geminiContent = obj({ role: 'keep', parts: items(geminiPart) })
-const geminiDeclaration = obj({ name: 'keep', description: 'scalar', parameters: 'opaque', parametersJsonSchema: 'opaque', parameters_json_schema: 'opaque' })
+const geminiDeclaration = obj({
+  name: 'keep',
+  description: 'scalar',
+  parameters: 'opaque',
+  parametersJsonSchema: 'opaque',
+  parameters_json_schema: 'opaque',
+})
 const geminiReply = obj({
   candidates: items(
-    obj({ content: geminiContent, finishReason: 'enum', finish_reason: 'enum', index: 'scalar', safetyRatings: 'opaque', citationMetadata: 'opaque', groundingMetadata: 'opaque' }),
+    obj({
+      content: geminiContent,
+      finishReason: 'enum',
+      finish_reason: 'enum',
+      index: 'scalar',
+      safetyRatings: 'opaque',
+      citationMetadata: 'opaque',
+      groundingMetadata: 'opaque',
+    }),
   ),
   usageMetadata: 'numbers',
   usage_metadata: 'numbers',
@@ -316,8 +369,26 @@ const GEMINI = {
     ),
     toolConfig: obj({ functionCallingConfig: obj({ mode: 'enum', allowedFunctionNames: items('keep') }) }),
     tool_config: obj({ function_calling_config: obj({ mode: 'enum', allowed_function_names: items('keep') }) }),
-    generationConfig: obj({ temperature: 'scalar', topP: 'scalar', topK: 'scalar', maxOutputTokens: 'scalar', candidateCount: 'scalar', thinkingConfig: obj({ includeThoughts: 'scalar', thinkingBudget: 'scalar', thinkingLevel: 'enum' }), responseMimeType: 'enum', responseSchema: 'opaque', responseJsonSchema: 'opaque' }),
-    generation_config: obj({ temperature: 'scalar', top_p: 'scalar', top_k: 'scalar', max_output_tokens: 'scalar', thinking_config: obj({ include_thoughts: 'scalar', thinking_budget: 'scalar', thinking_level: 'enum' }), response_mime_type: 'enum', response_schema: 'opaque' }),
+    generationConfig: obj({
+      temperature: 'scalar',
+      topP: 'scalar',
+      topK: 'scalar',
+      maxOutputTokens: 'scalar',
+      candidateCount: 'scalar',
+      thinkingConfig: obj({ includeThoughts: 'scalar', thinkingBudget: 'scalar', thinkingLevel: 'enum' }),
+      responseMimeType: 'enum',
+      responseSchema: 'opaque',
+      responseJsonSchema: 'opaque',
+    }),
+    generation_config: obj({
+      temperature: 'scalar',
+      top_p: 'scalar',
+      top_k: 'scalar',
+      max_output_tokens: 'scalar',
+      thinking_config: obj({ include_thoughts: 'scalar', thinking_budget: 'scalar', thinking_level: 'enum' }),
+      response_mime_type: 'enum',
+      response_schema: 'opaque',
+    }),
     safetySettings: items(obj({ category: 'enum', threshold: 'enum' })),
     cachedContent: 'scalar',
   }),
@@ -399,7 +470,8 @@ export function meetSpecs(a: Spec, b: Spec, memo: MeetMemo): Spec {
   else if (a.kind === 'obj' && b.kind === 'obj') out = meetObj(a, b, memo)
   else if (a.kind === 'by-type' && b.kind === 'by-type') {
     const cases: Record<string, ObjSpec> = {}
-    for (const t of new Set([...Object.keys(a.cases), ...Object.keys(b.cases)])) cases[t] = meetObj(caseOf(a, t), caseOf(b, t), memo)
+    for (const t of new Set([...Object.keys(a.cases), ...Object.keys(b.cases)]))
+      cases[t] = meetObj(caseOf(a, t), caseOf(b, t), memo)
     out = { kind: 'by-type', cases, otherwise: meetObj(a.otherwise, b.otherwise, memo) }
   } else {
     const byType = (a.kind === 'by-type' ? a : b) as ByTypeSpec
@@ -418,4 +490,3 @@ export function meetSpecs(a: Spec, b: Spec, memo: MeetMemo): Spec {
   }
   return out
 }
-

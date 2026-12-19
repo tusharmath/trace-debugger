@@ -89,7 +89,15 @@ export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
     const start = timeOf(exchange.started_at)
     const expected = prev ? prev.stats.read + prev.stats.write : 0
     const verdict: CacheVerdict =
-      expected === 0 ? (stats.read > 0 ? 'hit' : 'cold') : stats.read >= expected * HIT_SHARE ? 'hit' : stats.read > 0 ? 'partial' : 'miss'
+      expected === 0
+        ? stats.read > 0
+          ? 'hit'
+          : 'cold'
+        : stats.read >= expected * HIT_SHARE
+          ? 'hit'
+          : stats.read > 0
+            ? 'partial'
+            : 'miss'
     out.set(exchange.index, {
       stats,
       verdict,

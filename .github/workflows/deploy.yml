@@ -1,9 +1,7 @@
-name: CI & Deploy to GitHub Pages
+name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
-  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -16,12 +14,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Lint, test & build
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build
+    needs: ci
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: read
     steps:
       - uses: actions/checkout@v4
 
@@ -32,29 +33,20 @@ jobs:
 
       - run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
       - name: Build
         run: npm run build
         env:
-          # Project Pages sites are served under /<repo>/ (also on PR builds so
-          # base-path regressions are caught before merge).
+          # Project Pages sites are served under /<repo>/.
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
 
       - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     name: Deploy
-    needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read

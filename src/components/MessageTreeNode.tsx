@@ -1,17 +1,6 @@
 import { Badge } from '@/components/ui/badge'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import {
-  ChevronRight,
-  ChevronDown,
-  Wrench,
-  AlertCircle,
-  GitBranch,
-  FileDiff,
-} from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ChevronRight, ChevronDown, Wrench, AlertCircle, GitBranch, FileDiff } from 'lucide-react'
 import { messageDisplayId } from '@/lib/displayId'
 import { formatTokens, messageTokens } from '@/lib/tokens'
 import type { MessageRole, TreeNode } from '@/types/trace'
@@ -53,12 +42,7 @@ interface MessageTreeNodeProps {
 const MAX_RENDER_DEPTH = 12
 
 /** Per-branch rail colours, cycled by branch index. */
-const BRANCH_RAILS = [
-  'border-l-amber-400/70',
-  'border-l-sky-400/70',
-  'border-l-fuchsia-400/70',
-  'border-l-lime-400/70',
-]
+const BRANCH_RAILS = ['border-l-amber-400/70', 'border-l-sky-400/70', 'border-l-fuchsia-400/70', 'border-l-lime-400/70']
 const BRANCH_TEXT = [
   'text-amber-600 dark:text-amber-400',
   'text-sky-600 dark:text-sky-400',
@@ -73,10 +57,7 @@ function subtreeSize(node: TreeNode): number {
 
 /** Approximate token weight of a subtree, for branch summaries. */
 function subtreeTokens(node: TreeNode): number {
-  return (
-    messageTokens(node.message).count +
-    node.children.reduce((n, c) => n + subtreeTokens(c), 0)
-  )
+  return messageTokens(node.message).count + node.children.reduce((n, c) => n + subtreeTokens(c), 0)
 }
 
 /** Roles present in a subtree, for a compact branch descriptor. */
@@ -140,11 +121,7 @@ export function MessageTreeNode({
             }}
             aria-label={isCollapsed ? 'Expand branches' : 'Collapse branches'}
           >
-            {isCollapsed ? (
-              <ChevronRight className="size-3.5" />
-            ) : (
-              <ChevronDown className="size-3.5" />
-            )}
+            {isCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
           </button>
         ) : (
           <span className="size-4 shrink-0" />
@@ -189,9 +166,7 @@ export function MessageTreeNode({
                   {m.toolCalls.length}
                 </span>
               </TooltipTrigger>
-              <TooltipContent>
-                {m.toolCalls.map((tc) => tc.name).join(', ')}
-              </TooltipContent>
+              <TooltipContent>{m.toolCalls.map((tc) => tc.name).join(', ')}</TooltipContent>
             </Tooltip>
           )}
           {m.fileChanges.length > 0 && (
@@ -211,9 +186,7 @@ export function MessageTreeNode({
             </Tooltip>
           )}
           {m.model && (
-            <span className="hidden font-mono text-[10px] text-muted-foreground/60 xl:inline">
-              {m.model}
-            </span>
+            <span className="hidden font-mono text-[10px] text-muted-foreground/60 xl:inline">{m.model}</span>
           )}
 
           {/* Token weight sits last so it forms a stable right-hand column,
@@ -222,9 +195,7 @@ export function MessageTreeNode({
             <TooltipTrigger asChild>
               <span
                 className={`w-14 text-right font-mono text-[10px] tabular-nums ${
-                  tokens.exact
-                    ? 'text-muted-foreground'
-                    : 'text-muted-foreground/60'
+                  tokens.exact ? 'text-muted-foreground' : 'text-muted-foreground/60'
                 }`}
               >
                 {tokens.exact ? '' : '~'}
@@ -274,19 +245,11 @@ export function MessageTreeNode({
                 style={{ paddingLeft: `${Math.min(renderDepth, MAX_RENDER_DEPTH) * 12 + 4}px` }}
               >
                 <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                  {branchCollapsed ? (
-                    <ChevronRight className="size-3.5" />
-                  ) : (
-                    <ChevronDown className="size-3.5" />
-                  )}
+                  {branchCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                 </span>
-                <GitBranch
-                  className={`size-3 shrink-0 ${BRANCH_TEXT[color % BRANCH_TEXT.length]}`}
-                />
+                <GitBranch className={`size-3 shrink-0 ${BRANCH_TEXT[color % BRANCH_TEXT.length]}`} />
                 <span
-                  className={`shrink-0 font-mono text-[10px] font-medium ${
-                    BRANCH_TEXT[color % BRANCH_TEXT.length]
-                  }`}
+                  className={`shrink-0 font-mono text-[10px] font-medium ${BRANCH_TEXT[color % BRANCH_TEXT.length]}`}
                 >
                   branch {i + 1}/{children.length}
                 </span>

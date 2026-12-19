@@ -88,7 +88,8 @@ export function buildTimeline(grouping: Grouping): TimelineModel {
       item,
       start: span[0],
       end: span[1],
-      firstByte: typeof first === 'number' && Number.isFinite(first) ? Math.min(span[1], span[0] + Math.max(0, first)) : null,
+      firstByte:
+        typeof first === 'number' && Number.isFinite(first) ? Math.min(span[1], span[0] + Math.max(0, first)) : null,
       track,
       lane,
     })
@@ -194,12 +195,16 @@ export function cacheWave(calls: WaveCall[]): { points: WavePoint[]; peak: numbe
   let active = 0
   let sum = { read: 0, cached: 0, prompt: 0 }
   let held = sum
-  for (let i = 0; i < events.length; ) {
+  for (let i = 0; i < events.length;) {
     const t = events[i].t
     for (; i < events.length && events[i].t === t; i++) {
       const { sign, call } = events[i]
       active += sign
-      sum = { read: sum.read + sign * call.read, cached: sum.cached + sign * (call.read + call.write), prompt: sum.prompt + sign * call.prompt }
+      sum = {
+        read: sum.read + sign * call.read,
+        cached: sum.cached + sign * (call.read + call.write),
+        prompt: sum.prompt + sign * call.prompt,
+      }
     }
     if (active > 0) held = sum
     const next = events[i]?.t

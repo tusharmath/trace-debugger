@@ -1,15 +1,7 @@
 /** Building the debugger's message model from vendor payloads. */
 
 import { extractText } from '@/lib/text'
-import type {
-  JsonObject,
-  JsonValue,
-  MessageRole,
-  TokenUsage,
-  ToolCall,
-  TraceEvent,
-  TraceMessage,
-} from '@/types/trace'
+import type { JsonObject, JsonValue, MessageRole, TokenUsage, ToolCall, TraceEvent, TraceMessage } from '@/types/trace'
 
 export type Vendor = 'anthropic' | 'openai-responses' | 'openai-chat' | 'gemini'
 
@@ -185,7 +177,11 @@ export function errorNote(body: JsonValue | undefined): string | null {
   const error = body.error
   if (typeof error === 'string') return error
   if (isObject(error)) {
-    const kind = str(error.type) ?? str(error.status) ?? str(error.code) ?? (typeof error.code === 'number' ? String(error.code) : undefined)
+    const kind =
+      str(error.type) ??
+      str(error.status) ??
+      str(error.code) ??
+      (typeof error.code === 'number' ? String(error.code) : undefined)
     const message = str(error.message) ?? ''
     return kind ? `${kind}: ${message}` : message || 'error'
   }
@@ -194,4 +190,3 @@ export function errorNote(body: JsonValue | undefined): string | null {
   if (str(body.detail)) return str(body.detail)!
   return null
 }
-

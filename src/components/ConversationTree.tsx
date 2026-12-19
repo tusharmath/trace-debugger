@@ -3,20 +3,8 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Separator } from '@/components/ui/separator'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import {
-  UnfoldVertical,
-  FoldVertical,
-  Search,
-  AlertCircle,
-  Wrench,
-  ChevronUp,
-  ChevronDown,
-} from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { UnfoldVertical, FoldVertical, Search, AlertCircle, Wrench, ChevronUp, ChevronDown } from 'lucide-react'
 import { MessageTreeNode } from '@/components/MessageTreeNode'
 import { flattenTree } from '@/lib/conversationTree'
 import { buildBranchLocalOrdinals } from '@/lib/displayId'
@@ -43,13 +31,7 @@ function matchesFilters(
   if (onlyErrors && m.errors.length === 0) return false
   if (query) {
     const q = query.toLowerCase()
-    const hay = [
-      m.id,
-      m.contentText,
-      m.model ?? '',
-      m.toolCalls.map((t) => t.name).join(' '),
-      m.errors.join(' '),
-    ]
+    const hay = [m.id, m.contentText, m.model ?? '', m.toolCalls.map((t) => t.name).join(' '), m.errors.join(' ')]
       .join(' ')
       .toLowerCase()
     if (!hay.includes(q)) return false
@@ -58,10 +40,7 @@ function matchesFilters(
 }
 
 /** Filter tree while keeping ancestors of matches visible. */
-function filterTree(
-  nodes: TreeNode[],
-  pred: (n: TreeNode) => boolean,
-): TreeNode[] {
+function filterTree(nodes: TreeNode[], pred: (n: TreeNode) => boolean): TreeNode[] {
   const out: TreeNode[] = []
   for (const node of nodes) {
     const kids = filterTree(node.children, pred)
@@ -72,11 +51,7 @@ function filterTree(
   return out
 }
 
-export function ConversationTree({
-  conversation,
-  selectedId,
-  onSelect,
-}: ConversationTreeProps) {
+export function ConversationTree({ conversation, selectedId, onSelect }: ConversationTreeProps) {
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<string[]>([])
   const [onlyTools, setOnlyTools] = useState(false)
@@ -101,9 +76,7 @@ export function ConversationTree({
     if (errorMessages.length === 0) return
     const idx = errorMessages.findIndex((n) => n.message.id === selectedId)
     const next =
-      idx === -1
-        ? errorMessages[0]
-        : errorMessages[(idx + dir + errorMessages.length) % errorMessages.length]
+      idx === -1 ? errorMessages[0] : errorMessages[(idx + dir + errorMessages.length) % errorMessages.length]
     onSelect(next.message.id)
   }
 
@@ -131,10 +104,7 @@ export function ConversationTree({
    * header it sits under is collapsed (fork children are wrapped in a
    * `branch:<id>` group). Linear chains are never foldable.
    */
-  const displayOrdinals = useMemo(
-    () => buildBranchLocalOrdinals(conversation.roots),
-    [conversation.roots],
-  )
+  const displayOrdinals = useMemo(() => buildBranchLocalOrdinals(conversation.roots), [conversation.roots])
 
   const visibleList = useMemo(() => {
     const out: TreeNode[] = []
@@ -284,12 +254,7 @@ export function ConversationTree({
             className="h-6 rounded-none pl-6 text-xs md:text-xs"
           />
         </div>
-        <ToggleGroup
-          type="multiple"
-          value={roleFilter}
-          onValueChange={setRoleFilter}
-          className="gap-0 rounded-none"
-        >
+        <ToggleGroup type="multiple" value={roleFilter} onValueChange={setRoleFilter} className="gap-0 rounded-none">
           {ROLE_FILTERS.map((r) => (
             <ToggleGroupItem
               key={r}
@@ -331,12 +296,7 @@ export function ConversationTree({
           <>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6 rounded-none"
-                  onClick={() => jumpError(-1)}
-                >
+                <Button variant="ghost" size="icon" className="size-6 rounded-none" onClick={() => jumpError(-1)}>
                   <ChevronUp className="size-3" />
                 </Button>
               </TooltipTrigger>
@@ -344,12 +304,7 @@ export function ConversationTree({
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6 rounded-none"
-                  onClick={() => jumpError(1)}
-                >
+                <Button variant="ghost" size="icon" className="size-6 rounded-none" onClick={() => jumpError(1)}>
                   <ChevronDown className="size-3" />
                 </Button>
               </TooltipTrigger>
@@ -360,12 +315,7 @@ export function ConversationTree({
         )}
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6 rounded-none"
-              onClick={() => setCollapsed(new Set())}
-            >
+            <Button variant="ghost" size="icon" className="size-6 rounded-none" onClick={() => setCollapsed(new Set())}>
               <UnfoldVertical className="size-3" />
             </Button>
           </TooltipTrigger>
@@ -373,12 +323,7 @@ export function ConversationTree({
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-6 rounded-none"
-              onClick={collapseAll}
-            >
+            <Button variant="ghost" size="icon" className="size-6 rounded-none" onClick={collapseAll}>
               <FoldVertical className="size-3" />
             </Button>
           </TooltipTrigger>

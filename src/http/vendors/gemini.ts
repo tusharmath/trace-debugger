@@ -73,7 +73,15 @@ function tools(body: JsonObject): ToolDefinition[] {
   return arr(body.tools).flatMap((t) =>
     isObject(t)
       ? arr(t.functionDeclarations ?? t.function_declarations).flatMap((d) =>
-          isObject(d) ? [{ name: str(d.name) ?? '?', description: str(d.description), parameters: d.parameters ?? d.parametersJsonSchema }] : [],
+          isObject(d)
+            ? [
+                {
+                  name: str(d.name) ?? '?',
+                  description: str(d.description),
+                  parameters: d.parameters ?? d.parametersJsonSchema,
+                },
+              ]
+            : [],
         )
       : [],
   )
@@ -95,7 +103,9 @@ export function geminiRequest(body: JsonObject, ctx: MessageContext, path: strin
   const system = body.systemInstruction ?? body.system_instruction
   if (system !== undefined) {
     const text = isObject(system) ? parseParts(system.parts).text : typeof system === 'string' ? system : ''
-    messages.push(makeMessage(ctx, 'system', { role: 'system', content: system, text, raw: { systemInstruction: system } }))
+    messages.push(
+      makeMessage(ctx, 'system', { role: 'system', content: system, text, raw: { systemInstruction: system } }),
+    )
   }
   // Calls without ids are matched to responses by name, in order.
   const callIds: { name: string; id: string }[] = []
@@ -159,11 +169,19 @@ function replyFromChunks(chunks: JsonObject[], ctx: MessageContext): Partial<Mod
   return { reply, usage: tokens, stopReason }
 }
 
-export function geminiReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
+export function geminiReply(
+  body: JsonValue | undefined,
+  events: SseEvent[] | null,
+  ctx: MessageContext,
+): Partial<ModelCall> {
   if (events) return replyFromChunks(events.map(eventJson).filter(isObject) as JsonObject[], ctx)
   const note = errorNote(body)
   // Without `alt=sse` the stream is one JSON array of responses.
-  const chunks = Array.isArray(body) ? body.filter(isObject) : isObject(body) && Array.isArray(body.candidates) ? [body] : []
+  const chunks = Array.isArray(body)
+    ? body.filter(isObject)
+    : isObject(body) && Array.isArray(body.candidates)
+      ? [body]
+      : []
   if (chunks.some((c) => Array.isArray(c.candidates))) return replyFromChunks(chunks, ctx)
   return note ? { replyNote: note } : {}
 }

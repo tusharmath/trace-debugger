@@ -59,7 +59,12 @@ function parseBlocks(content: JsonValue | undefined): Parsed {
         resultCount++
         const id = str(block.tool_use_id)
         if (id) out.results.set(id, { value: block.content ?? null, error: block.is_error === true })
-        out.events.push({ kind: 'tool_result', label: id ?? 'tool_result', detail: contentText(block.content), raw: block })
+        out.events.push({
+          kind: 'tool_result',
+          label: id ?? 'tool_result',
+          detail: contentText(block.content),
+          raw: block,
+        })
         break
       }
       case 'thinking':
@@ -76,7 +81,9 @@ function parseBlocks(content: JsonValue | undefined): Parsed {
 
 function tools(body: JsonObject): ToolDefinition[] {
   return arr(body.tools).flatMap((t) =>
-    isObject(t) ? [{ name: str(t.name) ?? str(t.type) ?? '?', description: str(t.description), parameters: t.input_schema }] : [],
+    isObject(t)
+      ? [{ name: str(t.name) ?? str(t.type) ?? '?', description: str(t.description), parameters: t.input_schema }]
+      : [],
   )
 }
 
@@ -88,16 +95,32 @@ function usage(u: JsonValue | undefined): ModelCall['usage'] {
   const cacheWrite = num(u.cache_creation_input_tokens)
   const parts = [input, output, cacheRead, cacheWrite].filter((n): n is number => n !== undefined)
   // `input_tokens` excludes cached tokens, so the total adds them back.
-  return { input, output, total: parts.length > 0 ? parts.reduce((a, b) => a + b, 0) : undefined, cacheRead, cacheWrite }
+  return {
+    input,
+    output,
+    total: parts.length > 0 ? parts.reduce((a, b) => a + b, 0) : undefined,
+    cacheRead,
+    cacheWrite,
+  }
 }
 
-export function anthropicRequest(body: JsonObject, ctx: MessageContext): Pick<ModelCall, 'model' | 'messages' | 'tools'> & {
+export function anthropicRequest(
+  body: JsonObject,
+  ctx: MessageContext,
+): Pick<ModelCall, 'model' | 'messages' | 'tools'> & {
   results: Map<string, { value: JsonValue; error: boolean }>
 } {
   const messages: TraceMessage[] = []
   const results = new Map<string, { value: JsonValue; error: boolean }>()
   if (body.system !== undefined) {
-    messages.push(makeMessage(ctx, 'system', { role: 'system', content: body.system, text: contentText(body.system), raw: { system: body.system } }))
+    messages.push(
+      makeMessage(ctx, 'system', {
+        role: 'system',
+        content: body.system,
+        text: contentText(body.system),
+        raw: { system: body.system },
+      }),
+    )
   }
   arr(body.messages).forEach((m, i) => {
     if (!isObject(m)) return
@@ -108,7 +131,12 @@ export function anthropicRequest(body: JsonObject, ctx: MessageContext): Pick<Mo
       makeMessage(ctx, `m${i}`, {
         role,
         content: m.content,
-        text: parsed.text || parsed.events.filter((e) => e.kind === 'tool_result').map((e) => e.detail).join('\n'),
+        text:
+          parsed.text ||
+          parsed.events
+            .filter((e) => e.kind === 'tool_result')
+            .map((e) => e.detail)
+            .join('\n'),
         toolCalls: parsed.toolCalls,
         events: parsed.events,
         raw: m,
@@ -173,9 +201,12 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
         const block = (blocks[index] ??= {})
         const delta = isObject(data.delta) ? data.delta : {}
         if (delta.type === 'text_delta') block.text = (str(block.text) ?? '') + (str(delta.text) ?? '')
-        else if (delta.type === 'thinking_delta') block.thinking = (str(block.thinking) ?? '') + (str(delta.thinking) ?? '')
-        else if (delta.type === 'signature_delta') block.signature = (str(block.signature) ?? '') + (str(delta.signature) ?? '')
-        else if (delta.type === 'input_json_delta') partialJson[index] = (partialJson[index] ?? '') + (str(delta.partial_json) ?? '')
+        else if (delta.type === 'thinking_delta')
+          block.thinking = (str(block.thinking) ?? '') + (str(delta.thinking) ?? '')
+        else if (delta.type === 'signature_delta')
+          block.signature = (str(block.signature) ?? '') + (str(delta.signature) ?? '')
+        else if (delta.type === 'input_json_delta')
+          partialJson[index] = (partialJson[index] ?? '') + (str(delta.partial_json) ?? '')
         break
       }
       case 'content_block_stop': {
@@ -188,7 +219,11 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
         if (isObject(data.usage)) u = { ...u, ...data.usage }
         break
       case 'error':
-        errors.push(isObject(data.error) ? `${str(data.error.type) ?? 'error'}: ${str(data.error.message) ?? ''}` : 'stream error')
+        errors.push(
+          isObject(data.error)
+            ? `${str(data.error.type) ?? 'error'}: ${str(data.error.message) ?? ''}`
+            : 'stream error',
+        )
         break
     }
   }
@@ -213,10 +248,13 @@ function replyFromStream(events: SseEvent[], ctx: MessageContext): Partial<Model
   return { reply, usage: tokens, stopReason }
 }
 
-export function anthropicReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
+export function anthropicReply(
+  body: JsonValue | undefined,
+  events: SseEvent[] | null,
+  ctx: MessageContext,
+): Partial<ModelCall> {
   if (events) return replyFromStream(events, ctx)
   if (isObject(body) && body.type === 'message') return replyFromJson(body, ctx)
   const note = errorNote(body)
   return note ? { replyNote: note } : {}
 }
-

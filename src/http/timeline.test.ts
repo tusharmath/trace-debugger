@@ -4,7 +4,18 @@ import { EMPTY_FILTERS, filterExchanges } from './filter'
 import type { Exchange } from './format'
 import { groupExchanges } from './group'
 import { fixture } from './testing'
-import { buildTimeline, cacheWave, clampRange, exchangeSpan, formatOffset, isFullRange, panRange, ticks, zoomRange, type TimeRange } from './timeline'
+import {
+  buildTimeline,
+  cacheWave,
+  clampRange,
+  exchangeSpan,
+  formatOffset,
+  isFullRange,
+  panRange,
+  ticks,
+  zoomRange,
+  type TimeRange,
+} from './timeline'
 import { modelCall } from './vendors'
 
 const T0 = Date.parse('2026-12-14T06:00:00.000Z')
@@ -23,7 +34,11 @@ function call(index: number, at: number, duration: number, usage: Record<string,
       headers: [['x-claude-code-session-id', session]],
       body: { model: 'claude', system: 'sys', messages: [{ role: 'user', content: 'hi' }] },
     },
-    response: { status: 200, headers: [['content-type', 'application/json']], body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage } },
+    response: {
+      status: 200,
+      headers: [['content-type', 'application/json']],
+      body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage },
+    },
     first_byte_ms: Math.min(duration, 10),
     duration_ms: duration,
     outcome: 'complete',
@@ -33,7 +48,9 @@ function call(index: number, at: number, duration: number, usage: Record<string,
 
 describe('cache stats', () => {
   it('adds cached tokens to an Anthropic prompt, which excludes them', () => {
-    const stats = cacheStats(modelCall(call(0, 0, 100, { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10 })))!
+    const stats = cacheStats(
+      modelCall(call(0, 0, 100, { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10 })),
+    )!
     expect(stats).toMatchObject({ prompt: 100, read: 80, write: 10, uncached: 10, hitRate: 0.8, reported: true })
   })
 
@@ -45,7 +62,14 @@ describe('cache stats', () => {
   it('reads a gateway that reports the prompt only as cache hit and miss counts', () => {
     const base = fixture('openai-chat.jsonl').exchanges[1]
     const usage = { prompt_cache_hit_tokens: 512, prompt_cache_miss_tokens: 8, completion_tokens: 5 }
-    const exchange = { ...base, response: { ...base.response!, headers: [['content-type', 'application/json']] as [string, string][], body: { choices: [], usage } } }
+    const exchange = {
+      ...base,
+      response: {
+        ...base.response!,
+        headers: [['content-type', 'application/json']] as [string, string][],
+        body: { choices: [], usage },
+      },
+    }
     expect(cacheStats(modelCall(exchange))).toMatchObject({ prompt: 520, read: 512, uncached: 8 })
   })
 
@@ -67,17 +91,31 @@ describe('cache stats', () => {
     const results = analyseCache(grouping)
     expect([0, 1, 2, 3, 4].map((i) => results.get(i)!.verdict)).toEqual(['cold', 'hit', 'partial', 'miss', 'cold'])
     expect(results.get(2)).toMatchObject({ expected: 110, idleMs: 900 })
-    expect(summariseCache(grouping.ordered, results)).toMatchObject({ calls: 5, prompt: 580, read: 140, misses: 1, partials: 1 })
+    expect(summariseCache(grouping.ordered, results)).toMatchObject({
+      calls: 5,
+      prompt: 580,
+      read: 140,
+      misses: 1,
+      partials: 1,
+    })
   })
 })
 
 describe('timeline model', () => {
   it('puts each conversation on its own track and overlapping calls on separate lanes', () => {
     const usage = { input_tokens: 1 }
-    const grouping = groupExchanges([call(0, 0, 500, usage), call(1, 100, 100, usage), call(2, 600, 100, usage), call(3, 50, 100, usage, 'b')])
+    const grouping = groupExchanges([
+      call(0, 0, 500, usage),
+      call(1, 100, 100, usage),
+      call(2, 600, 100, usage),
+      call(3, 50, 100, usage, 'b'),
+    ])
     const model = buildTimeline(grouping)
     expect(model.domain).toEqual([T0, T0 + 700])
-    expect(model.tracks.map((t) => [t.id, t.lanes])).toEqual([['g1', 2], ['g2', 1]])
+    expect(model.tracks.map((t) => [t.id, t.lanes])).toEqual([
+      ['g1', 2],
+      ['g2', 1],
+    ])
     const lanes = new Map(model.bars.map((b) => [b.item.exchange.index, [b.track, b.lane]]))
     expect(lanes.get(0)).toEqual([0, 0])
     expect(lanes.get(1)).toEqual([0, 1])

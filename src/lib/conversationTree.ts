@@ -4,11 +4,7 @@ import type { Conversation, TraceMessage, TreeNode } from '@/types/trace'
  * Build a message tree from parent/child relationships.
  * Falls back to sequential chaining when no explicit hierarchy exists.
  */
-export function buildConversation(
-  id: string,
-  messages: TraceMessage[],
-  byId: Map<string, TraceMessage>,
-): Conversation {
+export function buildConversation(id: string, messages: TraceMessage[], byId: Map<string, TraceMessage>): Conversation {
   // Preserve source order (line number)
   const ordered = [...messages].sort((a, b) => a.line - b.line)
 

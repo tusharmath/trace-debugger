@@ -35,7 +35,9 @@ function toolCalls(value: JsonValue | undefined): ToolCall[] {
     if (!isObject(c)) return []
     const fn = isObject(c.function) ? c.function : {}
     const args = fn.arguments
-    return [{ id: str(c.id), name: str(fn.name) ?? '?', args: typeof args === 'string' ? parseArgs(args) : args, raw: c }]
+    return [
+      { id: str(c.id), name: str(fn.name) ?? '?', args: typeof args === 'string' ? parseArgs(args) : args, raw: c },
+    ]
   })
 }
 
@@ -68,7 +70,8 @@ export function chatRequest(body: JsonObject, ctx: MessageContext) {
   arr(body.messages).forEach((m, i) => {
     if (!isObject(m)) return
     const role = normaliseRole(str(m.role))
-    if (role === 'tool' && str(m.tool_call_id)) results.set(str(m.tool_call_id)!, { value: m.content ?? null, error: false })
+    if (role === 'tool' && str(m.tool_call_id))
+      results.set(str(m.tool_call_id)!, { value: m.content ?? null, error: false })
     const events: TraceEvent[] = []
     const reasoning = str(m.reasoning_content) ?? str(m.reasoning)
     if (reasoning) events.push(reasoningEvent(reasoning, m))
@@ -166,7 +169,11 @@ function replyFromJson(body: JsonObject, ctx: MessageContext): Partial<ModelCall
   return { reply, usage: tokens, stopReason }
 }
 
-export function chatReply(body: JsonValue | undefined, events: SseEvent[] | null, ctx: MessageContext): Partial<ModelCall> {
+export function chatReply(
+  body: JsonValue | undefined,
+  events: SseEvent[] | null,
+  ctx: MessageContext,
+): Partial<ModelCall> {
   if (events) return replyFromStream(events, ctx)
   if (isObject(body) && Array.isArray(body.choices)) return replyFromJson(body, ctx)
   const note = errorNote(body)

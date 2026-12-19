@@ -4,7 +4,8 @@ import { readTrace, TraceFormatError } from './reader'
 import { sseEvents, sseFrames } from './sse'
 import { fixture, fixtureText } from './testing'
 
-const HEADER = '{"type":"header","format":"forge-http-trace","version":1,"started_at":"t","forge_version":"1.2.3","host":"local"}'
+const HEADER =
+  '{"type":"header","format":"forge-http-trace","version":1,"started_at":"t","forge_version":"1.2.3","host":"local"}'
 
 describe('readTrace', () => {
   it('reads the header and footer', () => {
@@ -27,10 +28,15 @@ describe('readTrace', () => {
 
   it('ignores a malformed body_meta and keeps a bad request blob from hiding the response', () => {
     const line = JSON.stringify({
-      type: 'exchange', id: '1', started_at: 't', method: 'POST', url: 'https://a/b',
+      type: 'exchange',
+      id: '1',
+      started_at: 't',
+      method: 'POST',
+      url: 'https://a/b',
       request: { headers: [], body: [{ $blob: 'sha256:nope' }], body_meta: 'junk' },
       response: { status: 200, headers: [], body: { ok: true } },
-      duration_ms: 1, outcome: 'complete',
+      duration_ms: 1,
+      outcome: 'complete',
     })
     const t = readTrace(`${HEADER}\n${line}\n{"type":"footer","stopped_at":"t","exchanges":1}`, 'x')
     expect(t.exchanges[0].request.body_meta).toBeUndefined()
@@ -57,7 +63,9 @@ describe('readTrace', () => {
 
   it('reports every outcome and keeps body_meta', () => {
     const t = fixture('outcomes.jsonl')
-    expect(new Set(t.exchanges.map((e) => e.outcome))).toEqual(new Set(['complete', 'dropped', 'timeout', 'aborted', 'error']))
+    expect(new Set(t.exchanges.map((e) => e.outcome))).toEqual(
+      new Set(['complete', 'dropped', 'timeout', 'aborted', 'error']),
+    )
     const png = t.exchanges.find((e) => e.url.endsWith('.png'))!
     expect(png.response?.body).toBeUndefined()
     expect(png.response?.body_meta).toEqual({ content_type: 'image/png', size: 20480, sha256: 'ab'.repeat(32) })
@@ -73,7 +81,8 @@ describe('readTrace', () => {
   })
 
   it('keeps an exchange whose blob is missing, with a warning', () => {
-    const line = '{"type":"exchange","id":"1","started_at":"t","method":"POST","url":"https://a/b","request":{"headers":[],"body":[{"$blob":"sha256:nope"}]},"duration_ms":1,"outcome":"complete"}'
+    const line =
+      '{"type":"exchange","id":"1","started_at":"t","method":"POST","url":"https://a/b","request":{"headers":[],"body":[{"$blob":"sha256:nope"}]},"duration_ms":1,"outcome":"complete"}'
     const t = readTrace(`${HEADER}\n${line}\n{"type":"footer","stopped_at":"t","exchanges":1}`, 'x')
     expect(t.exchanges).toHaveLength(1)
     expect(t.warnings[0].kind).toBe('missing-blob')
@@ -89,7 +98,10 @@ describe('blob expansion', () => {
     // Blob B holds a reference to blob A: both expand.
     expect(messages[1]).toEqual({
       role: 'assistant',
-      content: [{ type: 'text', text: 'A'.repeat(1100) }, { type: 'text', text: 'B'.repeat(1100) }],
+      content: [
+        { type: 'text', text: 'A'.repeat(1100) },
+        { type: 'text', text: 'B'.repeat(1100) },
+      ],
     })
     // An inner array's element was replaced before its parent.
     expect(messages[2]).toEqual({

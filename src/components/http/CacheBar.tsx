@@ -15,7 +15,8 @@ export function CacheBar({ stats, className }: { stats: CacheStats; className?: 
 
 /** The cache column of the exchange list: the prompt split and the share read from the cache. */
 export function CacheCell({ result }: { result: CacheResult | undefined }) {
-  if (!result || !result.stats.reported) return <span className="text-right font-mono text-[11px] text-muted-foreground">—</span>
+  if (!result || !result.stats.reported)
+    return <span className="text-right font-mono text-[11px] text-muted-foreground">—</span>
   return (
     <span className="flex items-center justify-end gap-1" title={cacheTitle(result)}>
       <CacheBar stats={result.stats} className="w-5 shrink-0" />
