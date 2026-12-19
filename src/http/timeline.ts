@@ -139,15 +139,24 @@ export function isFullRange(range: TimeRange, domain: TimeRange): boolean {
   return range[0] <= domain[0] && range[1] >= domain[1]
 }
 
-const TICK_STEPS = [1, 2, 5]
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+
+/** Round tick steps, in ms: decimal below a second, then the steps a clock is read in. */
+const TICK_STEPS = [
+  ...[1, 2, 5, 10, 20, 50, 100, 200, 500],
+  ...[1, 2, 5, 10, 15, 30].map((n) => n * SECOND),
+  ...[1, 2, 5, 10, 15, 30].map((n) => n * MINUTE),
+  ...[1, 2, 3, 6, 12, 24].map((n) => n * HOUR),
+]
 
 /** Ruler ticks for a range: round offsets from `origin`, about `target` of them. */
 export function ticks(range: TimeRange, origin: number, target = 8): { step: number; at: number[] } {
   const span = range[1] - range[0]
   if (!(span > 0)) return { step: 1, at: [] }
   const raw = span / Math.max(1, target)
-  const magnitude = 10 ** Math.floor(Math.log10(raw))
-  const step = Math.max(1, (TICK_STEPS.find((s) => s * magnitude >= raw) ?? 10) * magnitude)
+  const step = TICK_STEPS.find((s) => s >= raw) ?? Math.ceil(raw / (24 * HOUR)) * 24 * HOUR
   const at: number[] = []
   for (let t = origin + Math.ceil((range[0] - origin) / step) * step; t <= range[1]; t += step) at.push(t)
   return { step, at }
@@ -187,9 +196,8 @@ export interface WavePoint {
 /**
  * The cache wave: at every moment, the prompt tokens of the calls in flight
  * (summed when calls overlap), split into read, written and uncached. With
- * no call in flight the last level holds, so the wave has no gaps. Each
- * level is a plateau; the outer quarter of every plateau is left to the
- * curve that joins it to its neighbour.
+ * no call in flight the last level holds, so the wave has no gaps. The
+ * points come in pairs, the start and the end of one level.
  */
 export function cacheWave(calls: WaveCall[]): { points: WavePoint[]; peak: number } {
   const events: { t: number; sign: 1 | -1; call: WaveCall }[] = []
@@ -217,14 +225,8 @@ export function cacheWave(calls: WaveCall[]): { points: WavePoint[]; peak: numbe
     if (active > 0) held = sum
     const next = events[i]?.t
     if (next === undefined) break
-    const ease = (next - t) / 4
-    points.push({ t: t + ease, ...held }, { t: next - ease, ...held })
+    points.push({ t, ...held }, { t: next, ...held })
     peak = Math.max(peak, held.prompt)
-  }
-  // Nothing to join at either end: the wave spans the first start to the last end.
-  if (points.length > 0) {
-    points[0].t = events[0].t
-    points[points.length - 1].t = events[events.length - 1].t
   }
   return { points, peak }
 }

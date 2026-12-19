@@ -75,7 +75,12 @@ export function ExchangeFilterBar({ grouping, filters, onFilters, matching }: Ex
         ))}
         <option value="ungrouped">ungrouped ({grouping.ungrouped.length})</option>
       </select>
-      <ToggleGroup type="multiple" value={filters.vendors} onValueChange={(v) => onFilters({ ...filters, vendors: v })} className="gap-0 rounded-none">
+      <ToggleGroup
+        type="multiple"
+        value={filters.vendors}
+        onValueChange={(v) => onFilters({ ...filters, vendors: v })}
+        className="gap-0 rounded-none"
+      >
         {VENDORS.map((v) => (
           <ToggleGroupItem
             key={v}
@@ -87,9 +92,18 @@ export function ExchangeFilterBar({ grouping, filters, onFilters, matching }: Ex
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <ToggleGroup type="multiple" value={filters.outcomes} onValueChange={(v) => onFilters({ ...filters, outcomes: v })} className="gap-0 rounded-none">
+      <ToggleGroup
+        type="multiple"
+        value={filters.outcomes}
+        onValueChange={(v) => onFilters({ ...filters, outcomes: v })}
+        className="gap-0 rounded-none"
+      >
         {OUTCOMES.map((o) => (
-          <ToggleGroupItem key={o} value={o} className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]">
+          <ToggleGroupItem
+            key={o}
+            value={o}
+            className="h-5 rounded-none border border-border px-1.5 font-mono text-[10px]"
+          >
             {o}
             {outcomeCounts.get(o) ? <span className="text-muted-foreground"> {outcomeCounts.get(o)}</span> : null}
           </ToggleGroupItem>

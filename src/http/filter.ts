@@ -26,7 +26,11 @@ export function filterExchanges(grouping: Grouping, filters: ExchangeFilters): A
       const g = grouping.groupOf.get(exchange.index)
       if (filters.group === 'ungrouped' ? g !== undefined : g !== filters.group) return false
     }
-    if (q && !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)) return false
+    if (
+      q &&
+      !`${exchange.method} ${exchange.url} ${call?.model ?? ''} ${exchange.error ?? ''}`.toLowerCase().includes(q)
+    )
+      return false
     return true
   })
 }

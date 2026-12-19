@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { analyseCache, cacheStats, summariseCache } from './cache'
 import { EMPTY_FILTERS, filterByRange, filterExchanges } from './filter'
+import type { JsonObject } from '@/types/trace'
 import type { Exchange } from './format'
 import { groupExchanges } from './group'
 import { fixture } from './testing'
@@ -101,6 +102,106 @@ describe('cache stats', () => {
   })
 })
 
+describe('cache verdicts', () => {
+  /** A copy of `base` in session `session`, with `turns` user messages and the given usage in its JSON reply. */
+  function variant(base: Exchange, index: number, at: number, turns: number, usage: JsonObject): Exchange {
+    const messages = Array.from({ length: turns }, (_, i) => ({ role: 'user', content: `turn ${i}` }))
+    return {
+      ...base,
+      index,
+      id: String(index),
+      started_at: new Date(T0 + at).toISOString(),
+      duration_ms: 100,
+      request: { ...base.request, body: { ...(base.request.body as object), messages } },
+      response: { ...base.response!, body: { ...(base.response!.body as object), usage } },
+    }
+  }
+
+  it('gives a call without cache counters no verdict and keeps it out of the totals', () => {
+    const grouping = groupExchanges([
+      call(0, 0, 100, { input_tokens: 10, cache_creation_input_tokens: 90 }),
+      call(1, 1000, 100, { input_tokens: 100 }),
+      call(2, 2000, 100, { input_tokens: 10, cache_read_input_tokens: 90 }),
+    ])
+    const results = analyseCache(grouping)
+    expect(results.has(1)).toBe(false)
+    // The call without counters does not reset the comparison either.
+    expect(results.get(2)).toMatchObject({ verdict: 'hit', expected: 90 })
+    expect(summariseCache(grouping.ordered, results)).toMatchObject({ calls: 2, prompt: 200, read: 90, misses: 0 })
+  })
+
+  it('flags a format that reports no cache writes when a long prompt is never read back', () => {
+    const base = call(0, 0, 100, {})
+    const openai = { ...base, url: 'https://api.openai.com/v1/chat/completions' }
+    const body = { model: 'gpt', messages: [] }
+    const reply = { choices: [{ message: { role: 'assistant', content: 'ok' } }] }
+    const shaped = { ...openai, request: { ...openai.request, body }, response: { ...openai.response!, body: reply } }
+    const usage = (prompt: number, cached: number) => ({
+      prompt_tokens: prompt,
+      prompt_tokens_details: { cached_tokens: cached },
+    })
+    const grouping = groupExchanges([
+      variant(shaped, 0, 0, 1, usage(5000, 0)),
+      variant(shaped, 1, 1000, 2, usage(6000, 0)),
+      variant(shaped, 2, 2000, 3, usage(7000, 5888)),
+      // Below the size providers cache at all, nothing is expected back.
+      variant(
+        { ...shaped, request: { ...shaped.request, headers: [['x-claude-code-session-id', 'small']] } },
+        3,
+        0,
+        1,
+        usage(500, 0),
+      ),
+      variant(
+        { ...shaped, request: { ...shaped.request, headers: [['x-claude-code-session-id', 'small']] } },
+        4,
+        1000,
+        2,
+        usage(600, 0),
+      ),
+    ])
+    const results = analyseCache(grouping)
+    expect([0, 1, 2, 3, 4].map((i) => results.get(i)?.verdict)).toEqual(['cold', 'miss', 'hit', 'cold', 'cold'])
+    expect(results.get(1)!.expected).toBe(5000)
+  })
+
+  it('compares a call with the call it continues, not with a parallel branch or a running call', () => {
+    const base = call(0, 0, 100, {})
+    const branch = (
+      index: number,
+      at: number,
+      name: string,
+      turns: number,
+      usage: Record<string, number>,
+    ): Exchange => {
+      const messages = Array.from({ length: turns }, (_, i) => ({ role: 'user', content: `${name} ${i}` }))
+      return {
+        ...variant(base, index, at, 1, usage),
+        request: { ...base.request, body: { ...(base.request.body as object), messages } },
+      }
+    }
+    const grouping = groupExchanges([
+      branch(0, 0, 'a', 1, { input_tokens: 10, cache_creation_input_tokens: 2000 }),
+      branch(1, 10, 'b', 1, { input_tokens: 10, cache_creation_input_tokens: 3000 }),
+      branch(2, 1000, 'a', 2, { input_tokens: 10, cache_read_input_tokens: 2000 }),
+      branch(3, 1010, 'b', 2, { input_tokens: 10, cache_read_input_tokens: 3000 }),
+      // Starts while call 3 is still running, so it continues call 1, and read nothing of its cache.
+      branch(4, 1050, 'b', 3, { input_tokens: 3010 }),
+    ])
+    const results = analyseCache(grouping)
+    expect([0, 1, 2, 3].map((i) => results.get(i)!.verdict)).toEqual(['cold', 'cold', 'hit', 'hit'])
+    expect(results.get(2)!.expected).toBe(2000)
+    expect(results.get(3)!.expected).toBe(3000)
+    expect(results.has(4)).toBe(false)
+  })
+
+  it('reads a Gemini reply without a cache counter as nothing read', () => {
+    const t = fixture('gemini.jsonl').exchanges[0]
+    const stats = cacheStats(modelCall(t))
+    expect(stats).toMatchObject({ read: 0, reported: true })
+  })
+})
+
 describe('timeline model', () => {
   it('puts each conversation on its own track and overlapping calls on separate lanes', () => {
     const usage = { input_tokens: 1 }
@@ -146,10 +247,17 @@ describe('timeline model', () => {
 
   it('shows only the exchanges that pass the filters, on a domain that fits them', () => {
     const usage = { input_tokens: 1 }
-    const grouping = groupExchanges([call(0, 0, 100, usage), call(1, 400, 100, usage, 'b'), call(2, 900, 100, usage, 'b')])
+    const grouping = groupExchanges([
+      call(0, 0, 100, usage),
+      call(1, 400, 100, usage, 'b'),
+      call(2, 900, 100, usage, 'b'),
+    ])
     const model = buildTimeline(grouping, filterExchanges(grouping, { ...EMPTY_FILTERS, group: 'g2' }))
     expect(model.tracks.map((t) => t.id)).toEqual(['g2'])
-    expect(model.bars.map((b) => [b.item.exchange.index, b.track])).toEqual([[1, 0], [2, 0]])
+    expect(model.bars.map((b) => [b.item.exchange.index, b.track])).toEqual([
+      [1, 0],
+      [2, 0],
+    ])
     expect(model.domain).toEqual([T0 + 400, T0 + 1000])
     expect(buildTimeline(grouping, [])).toMatchObject({ bars: [], tracks: [], domain: [0, 1] })
   })
@@ -207,6 +315,10 @@ describe('window arithmetic', () => {
     expect(ticks([1000, 2000], 1000, 5)).toEqual({ step: 200, at: [1000, 1200, 1400, 1600, 1800, 2000] })
     expect(ticks([1050, 1250], 1000, 4).at).toEqual([1050, 1100, 1150, 1200, 1250])
     expect(ticks([5, 5], 0).at).toEqual([])
+    // Above a second the steps are the ones a clock is read in, not 1m 40s.
+    expect(ticks([0, 904_000], 0, 9).step).toBe(120_000)
+    expect(ticks([0, 3_600_000], 0, 8).step).toBe(600_000)
+    expect(ticks([0, 40 * 86_400_000], 0, 8).step).toBe(5 * 86_400_000)
     expect(formatOffset(250, 50)).toBe('250 ms')
     expect(formatOffset(1250, 50)).toBe('1.25 s')
     expect(formatOffset(12_000, 2000)).toBe('12 s')

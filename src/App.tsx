@@ -12,7 +12,7 @@ import { ExchangeList } from '@/components/http/ExchangeList'
 import { Timeline } from '@/components/http/Timeline'
 import { analyseCache, type CacheResult } from '@/http/cache'
 import { EMPTY_FILTERS, filterExchanges, type ExchangeFilters } from '@/http/filter'
-import { buildTimeline, type TimeRange } from '@/http/timeline'
+import { buildTimeline, clampRange, isFullRange, type TimeRange } from '@/http/timeline'
 import { ExportRedacted } from '@/components/http/ExportRedacted'
 import { TraceUploader } from '@/components/TraceUploader'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -30,14 +30,25 @@ function App() {
   /** Bumped on every load, so per-exchange view state never carries over to a new file. */
   const [loadId, setLoadId] = useState(0)
 
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: 'trace-debugger:http-split', storage: window.localStorage })
-  const timelineLayout = useDefaultLayout({ id: 'trace-debugger:timeline-split', storage: window.localStorage })
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: 'trace-debugger:http-split',
+    storage: window.localStorage,
+  })
+  const timelineLayout = useDefaultLayout({
+    id: 'trace-debugger:timeline-split',
+    // One saved layout per set of panels, so hiding the timeline keeps its height.
+    panelIds: showTimeline ? ['timeline', 'exchanges-and-detail'] : ['exchanges-and-detail'],
+    storage: window.localStorage,
+  })
 
   const onLoaded = useCallback((t: TraceFile) => {
     setTrace(t)
     setLoadId((n) => n + 1)
     // The first exchange to start, not the first in the file.
-    const first = t.exchanges.reduce<Exchange | null>((a, e) => (a === null || compareExchanges(e, a) < 0 ? e : a), null)
+    const first = t.exchanges.reduce<Exchange | null>(
+      (a, e) => (a === null || compareExchanges(e, a) < 0 ? e : a),
+      null,
+    )
     setSelected(first?.index ?? null)
     setFilters(EMPTY_FILTERS)
     setRange(null)
@@ -48,11 +59,17 @@ function App() {
   /** The exchanges that pass the filters: what the timeline and the list show. */
   const matching = useMemo(() => (grouping ? filterExchanges(grouping, filters) : []), [grouping, filters])
   const timeline = useMemo(() => (grouping ? buildTimeline(grouping, matching) : null), [grouping, matching])
-  const onFilters = useCallback((next: ExchangeFilters) => {
-    setFilters(next)
-    // The timeline refits to the matching exchanges, so an earlier window no longer means anything.
-    setRange(null)
-  }, [])
+  /**
+   * The window as shown. The time axis refits when the filters change, so the
+   * window is fitted to it again, and dropped once it lies outside the axis.
+   */
+  const shownRange = useMemo(() => {
+    if (!range || !timeline || timeline.bars.length === 0) return null
+    const { domain } = timeline
+    if (range[1] < domain[0] || range[0] > domain[1]) return null
+    const fitted = clampRange(range, domain)
+    return isFullRange(fitted, domain) ? null : fitted
+  }, [range, timeline])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])
   const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
@@ -66,10 +83,18 @@ function App() {
           <Separator orientation="vertical" className="h-4" />
           {trace && grouping && (
             <>
-              <Badge variant="outline" className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal" title="Where the trace was recorded">
+              <Badge
+                variant="outline"
+                className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal"
+                title="Where the trace was recorded"
+              >
                 {trace.header.host}
               </Badge>
-              <Badge variant="outline" className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal" title="Forge version that recorded the trace">
+              <Badge
+                variant="outline"
+                className="rounded-none px-1.5 py-0 font-mono text-[10px] font-normal"
+                title="Forge version that recorded the trace"
+              >
                 forge {trace.header.forge_version}
               </Badge>
               {trace.header.redacted && (
@@ -78,7 +103,8 @@ function App() {
                 </Badge>
               )}
               <span className="hidden truncate font-mono text-[10px] text-muted-foreground md:inline">
-                {trace.fileName} · {trace.exchanges.length} exchanges · {grouping.groups.length} conversations · {trace.header.started_at}
+                {trace.fileName} · {trace.exchanges.length} exchanges · {grouping.groups.length} conversations ·{' '}
+                {trace.header.started_at}
               </span>
               {trace.warnings.length > 0 && (
                 <Button
@@ -122,7 +148,13 @@ function App() {
               <span className="text-xs font-semibold text-amber-800 dark:text-amber-200">
                 {missingFooter ? 'Incomplete trace' : 'Warnings'} ({trace.warnings.length})
               </span>
-              <Button variant="ghost" size="icon" className="size-5 rounded-none" onClick={() => setShowWarnings(false)} aria-label="Hide warnings">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-5 rounded-none"
+                onClick={() => setShowWarnings(false)}
+                aria-label="Hide warnings"
+              >
                 <X className="size-3" />
               </Button>
             </div>
@@ -149,7 +181,12 @@ function App() {
           <main className="px-4 py-12 text-center text-xs text-muted-foreground">This trace has no exchanges.</main>
         ) : (
           <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ExchangeFilterBar grouping={grouping} filters={filters} onFilters={onFilters} matching={matching.length} />
+            <ExchangeFilterBar
+              grouping={grouping}
+              filters={filters}
+              onFilters={setFilters}
+              matching={matching.length}
+            />
             <ResizablePanelGroup
               orientation="vertical"
               defaultLayout={timelineLayout.defaultLayout}
@@ -164,7 +201,7 @@ function App() {
                       grouping={grouping}
                       model={timeline}
                       cache={cache}
-                      range={range}
+                      range={shownRange}
                       onRange={setRange}
                       selected={selected}
                       onSelect={setSelected}
@@ -174,12 +211,17 @@ function App() {
                 </>
               )}
               <ResizablePanel id="exchanges-and-detail" minSize="20%" className="min-h-0">
-                <ResizablePanelGroup orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
+                <ResizablePanelGroup
+                  orientation="horizontal"
+                  defaultLayout={defaultLayout}
+                  onLayoutChanged={onLayoutChanged}
+                  className="h-full"
+                >
                   <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
                     <ExchangeList
                       grouping={grouping}
                       items={matching}
-                      range={range}
+                      range={shownRange}
                       onRange={setRange}
                       cache={cache}
                       selected={selected}
@@ -199,7 +241,9 @@ function App() {
                         cache={cache.get(current.exchange.index)}
                       />
                     ) : (
-                      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">Select an exchange.</div>
+                      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                        Select an exchange.
+                      </div>
                     )}
                   </ResizablePanel>
                 </ResizablePanelGroup>
