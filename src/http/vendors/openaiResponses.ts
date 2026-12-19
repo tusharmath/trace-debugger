@@ -61,7 +61,7 @@ function tools(body: JsonObject): ToolDefinition[] {
 function responsesUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.input_tokens_details) ? u.input_tokens_details : {}
-  return { input: num(u.input_tokens), output: num(u.output_tokens), total: num(u.total_tokens), cacheRead: num(details.cached_tokens) }
+  return { input: num(u.input_tokens), output: num(u.output_tokens), total: num(u.total_tokens), cacheRead: num(details.cached_tokens), cacheWrite: num(details.cache_write_tokens) }
 }
 
 /** Items to messages: a message item is one message; calls, outputs and reasoning join their neighbours. */
