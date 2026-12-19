@@ -89,6 +89,8 @@ function isPrefix(prefix: string[], of: string[]): boolean {
 }
 
 interface Judged {
+  /** The first user message: what tells one conversation thread from a sub-agent's. */
+  opening: string | undefined
   vendor: Vendor
   model: string | undefined
   prints: string[]
@@ -104,7 +106,9 @@ interface Judged {
  * A call is judged against the call it continues: the latest call of the
  * same conversation and model that had finished when this one started and
  * whose messages are a prefix of this one's. So a sub-agent, or one of two
- * parallel branches, is compared with its own history only.
+ * parallel branches, is compared with its own history only. When no call
+ * is a prefix but one opens with the same user message, the thread's
+ * earlier text was rewritten, and the call is judged against that one.
  */
 export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
   const out = new Map<number, CacheResult>()
@@ -116,12 +120,20 @@ export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
     const earlier = judged.get(group) ?? []
     const prints = call.messages.map(fingerprint)
     const start = timeOf(exchange.started_at)
+    const opening = prints[call.messages.findIndex((m) => m.role === 'user')]
     let prev: Judged | undefined
+    /** A call of the same thread that this one does not extend: its earlier text was changed. */
+    let rewritten: Judged | undefined
     for (let i = earlier.length - 1; i >= 0 && !prev; i--) {
       const candidate = earlier[i]
       const finished = candidate.end === null || start === null || candidate.end <= start
-      if (finished && candidate.model === call.model && isPrefix(candidate.prints, prints)) prev = candidate
+      if (!finished || candidate.model !== call.model) continue
+      if (isPrefix(candidate.prints, prints)) prev = candidate
+      else if (!rewritten && opening !== undefined && candidate.opening === opening) rewritten = candidate
     }
+    // A changed system prompt or an edited history breaks the prefix, and with it the cache.
+    // That is a miss to report, not a cold start: judge against the thread's latest call.
+    prev ??= rewritten
     // Anthropic reports what a call wrote to the cache. The other formats do not, but cache a
     // prompt on their own once it is long enough, so the whole previous prompt is expected back.
     const expected = !prev
@@ -148,6 +160,7 @@ export function analyseCache(grouping: Grouping): Map<number, CacheResult> {
       idleMs: prev && prev.end !== null && start !== null ? Math.max(0, start - prev.end) : null,
     })
     earlier.push({
+      opening,
       vendor: call.vendor,
       model: call.model,
       prints,

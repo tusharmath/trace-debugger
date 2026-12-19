@@ -169,7 +169,10 @@ export function formatOffset(ms: number, step = 1): string {
   const seconds = rounded / 1000
   if (step >= 1000 && Math.abs(seconds) >= 60) {
     const whole = Math.round(seconds)
-    return `${Math.trunc(whole / 60)}m ${String(Math.abs(whole) % 60).padStart(2, '0')}s`
+    const minutes = Math.trunc(whole / 60)
+    const rest = `${String(Math.abs(whole) % 60).padStart(2, '0')}s`
+    if (Math.abs(minutes) < 60) return `${minutes}m ${rest}`
+    return `${Math.trunc(minutes / 60)}h ${String(Math.abs(minutes) % 60).padStart(2, '0')}m ${rest}`
   }
   const decimals = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3
   return `${seconds.toFixed(decimals)} s`

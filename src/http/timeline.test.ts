@@ -195,6 +195,34 @@ describe('cache verdicts', () => {
     expect(results.has(4)).toBe(false)
   })
 
+  it('reports a rewritten prompt as a miss, and a sub-agent as a cold start', () => {
+    const turn = (
+      index: number,
+      at: number,
+      system: string,
+      first: string,
+      turns: number,
+      usage: Record<string, number>,
+    ): Exchange => {
+      const base = call(index, at, 100, usage)
+      const messages = Array.from({ length: turns }, (_, i) => ({
+        role: 'user',
+        content: i === 0 ? first : `turn ${i}`,
+      }))
+      return { ...base, request: { ...base.request, body: { model: 'claude', system, messages } } }
+    }
+    const grouping = groupExchanges([
+      turn(0, 0, 'sys at 10:00', 'fix the bug', 1, { input_tokens: 10, cache_creation_input_tokens: 5000 }),
+      // The system prompt changed (a timestamp), so nothing was read back.
+      turn(1, 1000, 'sys at 10:01', 'fix the bug', 2, { input_tokens: 10, cache_creation_input_tokens: 5200 }),
+      // A sub-agent in the same session opens with its own task.
+      turn(2, 2000, 'sub-agent', 'find the file', 1, { input_tokens: 10, cache_creation_input_tokens: 900 }),
+    ])
+    const results = analyseCache(grouping)
+    expect(results.get(1)).toMatchObject({ verdict: 'miss', expected: 5000 })
+    expect(results.get(2)).toMatchObject({ verdict: 'cold', expected: 0 })
+  })
+
   it('reads a Gemini reply without a cache counter as nothing read', () => {
     const t = fixture('gemini.jsonl').exchanges[0]
     const stats = cacheStats(modelCall(t))
@@ -323,5 +351,6 @@ describe('window arithmetic', () => {
     expect(formatOffset(1250, 50)).toBe('1.25 s')
     expect(formatOffset(12_000, 2000)).toBe('12 s')
     expect(formatOffset(119_600, 1000)).toBe('2m 00s')
+    expect(formatOffset(7_200_000, 600_000)).toBe('2h 00m 00s')
   })
 })

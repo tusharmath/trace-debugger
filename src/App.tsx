@@ -12,7 +12,7 @@ import { ExchangeList } from '@/components/http/ExchangeList'
 import { Timeline } from '@/components/http/Timeline'
 import { analyseCache, type CacheResult } from '@/http/cache'
 import { EMPTY_FILTERS, filterExchanges, type ExchangeFilters } from '@/http/filter'
-import { buildTimeline, clampRange, isFullRange, type TimeRange } from '@/http/timeline'
+import { buildTimeline, isFullRange, MIN_SPAN, type TimeRange } from '@/http/timeline'
 import { ExportRedacted } from '@/components/http/ExportRedacted'
 import { TraceUploader } from '@/components/TraceUploader'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -61,13 +61,14 @@ function App() {
   const timeline = useMemo(() => (grouping ? buildTimeline(grouping, matching) : null), [grouping, matching])
   /**
    * The window as shown. The time axis refits when the filters change, so the
-   * window is fitted to it again, and dropped once it lies outside the axis.
+   * window is trimmed to it, and dropped once it lies outside the axis.
    */
   const shownRange = useMemo(() => {
     if (!range || !timeline || timeline.bars.length === 0) return null
     const { domain } = timeline
-    if (range[1] < domain[0] || range[0] > domain[1]) return null
-    const fitted = clampRange(range, domain)
+    // Trim it to the axis; a window that only touches the axis, or lies outside it, is dropped.
+    const fitted: TimeRange = [Math.max(range[0], domain[0]), Math.min(range[1], domain[1])]
+    if (fitted[1] - fitted[0] < MIN_SPAN) return null
     return isFullRange(fitted, domain) ? null : fitted
   }, [range, timeline])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])

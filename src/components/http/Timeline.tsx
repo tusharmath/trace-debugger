@@ -225,7 +225,8 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
   /** What the native wheel listener reads; it is attached once. */
   const live = useRef({ view, domain })
   useLayoutEffect(() => {
-    live.current = { view, domain }
+    // A window still waiting for its frame is newer than the one just rendered.
+    if (!pending.current || live.current.domain !== domain) live.current = { view, domain }
   })
 
   const apply = useCallback(
@@ -338,15 +339,20 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
     [model, cache],
   )
 
-  const zoomBy = (factor: number) => apply(zoomRange(view, domain, factor, (view[0] + view[1]) / 2))
+  /** The window to build on in an event handler: the latest one, even if it is not rendered yet. */
+  const latest = () => (live.current.domain === domain ? live.current.view : view)
+  const zoomBy = (factor: number) => {
+    const now = latest()
+    apply(zoomRange(now, domain, factor, (now[0] + now[1]) / 2))
+  }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
     const key = e.key.toLowerCase()
     if (key === 'w' || key === '+' || key === '=') zoomBy(0.5)
     else if (key === 's' || key === '-') zoomBy(2)
-    else if (key === 'a' || key === 'arrowleft') apply(panRange(view, domain, -span * 0.2))
-    else if (key === 'd' || key === 'arrowright') apply(panRange(view, domain, span * 0.2))
+    else if (key === 'a' || key === 'arrowleft') apply(panRange(latest(), domain, -(latest()[1] - latest()[0]) * 0.2))
+    else if (key === 'd' || key === 'arrowright') apply(panRange(latest(), domain, (latest()[1] - latest()[0]) * 0.2))
     else if (key === '0' || key === 'escape') reset(null)
     else return
     e.preventDefault()
@@ -365,7 +371,7 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
     mainDrag.current = {
       kind: e.shiftKey || target.closest('[data-ruler]') ? 'select' : 'pan',
       x: e.clientX,
-      view,
+      view: latest(),
       rect,
       moved: false,
       index: bar ? Number(bar.getAttribute('data-index')) : null,
@@ -442,10 +448,10 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
       ? 'new'
       : edge === 'left' || edge === 'right'
         ? edge
-        : t >= view[0] && t <= view[1]
+        : (e.target as Element).closest('[data-brush]') || (t >= view[0] && t <= view[1])
           ? 'move'
           : 'new'
-    overviewDrag.current = { kind, x: e.clientX, t, range: view, rect, moved: false }
+    overviewDrag.current = { kind, x: e.clientX, t, range: latest(), rect, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
     rootRef.current?.focus({ preventScroll: true })
   }
@@ -640,7 +646,8 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
                 style={{ width: `${100 - overviewPct(view[1])}%` }}
               />
               <div
-                className="absolute inset-y-0 min-w-[3px] cursor-grab border-x-2 border-primary bg-primary/10"
+                data-brush
+                className="absolute inset-y-0 min-w-[6px] cursor-grab border-x-2 border-primary bg-primary/10"
                 style={{ left: `${overviewPct(view[0])}%`, width: `${overviewPct(view[1]) - overviewPct(view[0])}%` }}
               >
                 <span data-edge="left" className="absolute inset-y-0 -left-2 w-2 cursor-ew-resize" />
