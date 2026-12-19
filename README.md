@@ -36,7 +36,6 @@ See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rule
 CI (`.github/workflows/ci.yml`) runs on every pull request and before each deploy. Run the same checks locally before pushing:
 
 ```sh
-npm run check        # format:check + lint + typecheck + test
+npm run check        # format:check + lint + test + build (includes typecheck)
 npm run format       # fix formatting with oxfmt
-npm run build        # typecheck and produce the production bundle
 ```
