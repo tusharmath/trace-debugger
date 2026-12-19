@@ -50,7 +50,11 @@ export function overlaps(span: TimeRange, range: TimeRange): boolean {
   return span[1] >= range[0] && span[0] <= range[1]
 }
 
-export function buildTimeline(grouping: Grouping): TimelineModel {
+/**
+ * The timeline of `items` (in start order; by default every exchange). Only
+ * tracks that hold a bar are kept, and the domain fits the bars.
+ */
+export function buildTimeline(grouping: Grouping, items: AnalysedExchange[] = grouping.ordered): TimelineModel {
   const tracks: TimelineTrack[] = grouping.groups.map((g) => ({ id: g.id, label: g.label, lanes: 0 }))
   const trackOf = new Map(tracks.map((t, i) => [t.id, i]))
   /** End time of the last bar in each lane, per track. */
@@ -60,7 +64,7 @@ export function buildTimeline(grouping: Grouping): TimelineModel {
   let min = Infinity
   let max = -Infinity
 
-  for (const item of grouping.ordered) {
+  for (const item of items) {
     const span = exchangeSpan(item.exchange)
     if (!span) {
       untimed += 1
@@ -97,7 +101,11 @@ export function buildTimeline(grouping: Grouping): TimelineModel {
   }
 
   const domain: TimeRange = bars.length === 0 ? [0, 1] : [min, max > min ? max : min + 1]
-  return { domain, bars, tracks, untimed }
+  // Drop the tracks the items left empty, and renumber the rest.
+  const kept = tracks.flatMap((track, i) => (track.lanes > 0 ? [i] : []))
+  const renumbered = new Map(kept.map((from, to) => [from, to]))
+  for (const bar of bars) bar.track = renumbered.get(bar.track)!
+  return { domain, bars, tracks: kept.map((i) => tracks[i]), untimed }
 }
 
 /** The shortest window the timeline zooms to, in ms. */

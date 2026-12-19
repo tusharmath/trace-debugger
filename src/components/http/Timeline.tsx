@@ -140,10 +140,9 @@ interface OverviewDrag {
 
 interface TimelineProps {
   grouping: Grouping
+  /** Built from the exchanges that pass the filters. */
   model: TimelineModel
   cache: Map<number, CacheResult>
-  /** Exchanges that pass the list's filters; the rest are dimmed. */
-  passing: Set<number>
   /** The visible window; `null` shows the whole trace. */
   range: TimeRange | null
   onRange: (range: TimeRange | null) => void
@@ -151,7 +150,7 @@ interface TimelineProps {
   onSelect: (index: number) => void
 }
 
-export function Timeline({ grouping, model, cache, passing, range, onRange, selected, onSelect }: TimelineProps) {
+export function Timeline({ grouping, model, cache, range, onRange, selected, onSelect }: TimelineProps) {
   const { domain } = model
   const full = domain[1] - domain[0]
   const view = useMemo(() => (range ? clampRange(range, domain) : domain), [range, domain])
@@ -180,6 +179,9 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   )
 
   /** What the native wheel listener reads; it is attached once. */
+  /** Nothing to draw: the plot is not mounted, so there is nothing to observe or listen on. */
+  const empty = model.bars.length === 0
+
   const live = useRef({ view, domain, apply })
   useLayoutEffect(() => {
     live.current = { view, domain, apply }
@@ -192,7 +194,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
     const observer = new ResizeObserver(() => setPlotWidth(plot.clientWidth))
     observer.observe(plot)
     return () => observer.disconnect()
-  }, [])
+  }, [empty])
 
   // Wheel: sideways pans; with ctrl/cmd (or a pinch), or over the overview, it zooms.
   // A native listener, because React's wheel handler is passive and cannot stop the page zooming.
@@ -222,7 +224,7 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
       main.removeEventListener('wheel', onWheel)
       overview.removeEventListener('wheel', onWheel)
     }
-  }, [])
+  }, [empty])
 
   const inView = useMemo(() => model.bars.filter((b) => b.end >= view[0] && b.start <= view[1]), [model, view])
   const byTrack = useMemo(() => {
@@ -233,29 +235,29 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const summary = useMemo(
     () =>
       summariseCache(
-        inView.filter((b) => passing.has(b.item.exchange.index)).map((b) => b.item),
+        inView.map((b) => b.item),
         cache,
       ),
-    [inView, passing, cache],
+    [inView, cache],
   )
   /** Calls in the window that missed the cache, fully or partly. */
   const alerts = useMemo(
     () =>
       inView.filter((b) => {
         const verdict = cache.get(b.item.exchange.index)?.verdict
-        return passing.has(b.item.exchange.index) && (verdict === 'miss' || verdict === 'partial')
+        return verdict === 'miss' || verdict === 'partial'
       }),
-    [inView, passing, cache],
+    [inView, cache],
   )
   const wave = useMemo(
     () =>
       cacheWave(
         model.bars.flatMap((bar) => {
           const stats = cache.get(bar.item.exchange.index)?.stats
-          return stats?.reported && passing.has(bar.item.exchange.index) ? [{ start: bar.start, end: bar.end, ...stats }] : []
+          return stats?.reported ? [{ start: bar.start, end: bar.end, ...stats }] : []
         }),
       ),
-    [model, passing, cache],
+    [model, cache],
   )
 
   const zoomBy = (factor: number) => apply(zoomRange(view, domain, factor, (view[0] + view[1]) / 2))
@@ -396,8 +398,12 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
   const ruler = ticks(view, domain[0], Math.max(2, Math.floor(plotWidth / 90)))
   const hovered = hover === null ? undefined : model.bars.find((b) => b.item.exchange.index === hover)
 
-  if (model.bars.length === 0) {
-    return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No exchange has a readable start time.</div>
+  if (empty) {
+    return (
+      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+        {model.untimed > 0 ? 'No exchange here has a readable start time.' : 'No exchanges match.'}
+      </div>
+    )
   }
 
   return (
@@ -493,7 +499,6 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                 className={cn(
                   'absolute h-[2px] min-w-px',
                   failed(bar) ? 'bg-red-500' : VENDOR_BAR[bar.item.call?.vendor ?? 'other'],
-                  !passing.has(bar.item.exchange.index) && 'opacity-20',
                 )}
                 style={{
                   left: `${left}%`,
@@ -594,7 +599,6 @@ export function Timeline({ grouping, model, cache, passing, range, onRange, sele
                       data-index={exchange.index}
                       className={cn(
                         'absolute flex h-3 min-w-[3px] cursor-pointer overflow-hidden',
-                        !passing.has(exchange.index) && 'opacity-20',
                         failed(bar) && 'outline outline-1 outline-red-500',
                         selected === exchange.index && 'z-10 ring-2 ring-foreground',
                         hover === exchange.index && selected !== exchange.index && 'ring-1 ring-foreground/60',

@@ -7,6 +7,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { useDefaultLayout } from 'react-resizable-panels'
 import { AlertTriangle, Bug, ChartNoAxesGantt, X } from 'lucide-react'
 import { ExchangeDetail } from '@/components/http/ExchangeDetail'
+import { ExchangeFilterBar } from '@/components/http/ExchangeFilterBar'
 import { ExchangeList } from '@/components/http/ExchangeList'
 import { Timeline } from '@/components/http/Timeline'
 import { analyseCache, type CacheResult } from '@/http/cache'
@@ -44,10 +45,15 @@ function App() {
   }, [])
 
   const grouping = useMemo(() => (trace ? groupExchanges(trace.exchanges) : null), [trace])
-  const timeline = useMemo(() => (grouping ? buildTimeline(grouping) : null), [grouping])
+  /** The exchanges that pass the filters: what the timeline and the list show. */
+  const matching = useMemo(() => (grouping ? filterExchanges(grouping, filters) : []), [grouping, filters])
+  const timeline = useMemo(() => (grouping ? buildTimeline(grouping, matching) : null), [grouping, matching])
+  const onFilters = useCallback((next: ExchangeFilters) => {
+    setFilters(next)
+    // The timeline refits to the matching exchanges, so an earlier window no longer means anything.
+    setRange(null)
+  }, [])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])
-  /** Exchanges that pass the list's filters, whatever the timeline's window. */
-  const passing = useMemo(() => new Set(grouping ? filterExchanges(grouping, filters).map((a) => a.exchange.index) : []), [grouping, filters])
   const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
 
@@ -142,12 +148,13 @@ function App() {
         ) : trace.exchanges.length === 0 ? (
           <main className="px-4 py-12 text-center text-xs text-muted-foreground">This trace has no exchanges.</main>
         ) : (
-          <main className="min-h-0 flex-1 overflow-hidden">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ExchangeFilterBar grouping={grouping} filters={filters} onFilters={onFilters} matching={matching.length} />
             <ResizablePanelGroup
               orientation="vertical"
               defaultLayout={timelineLayout.defaultLayout}
               onLayoutChanged={timelineLayout.onLayoutChanged}
-              className="h-full"
+              className="min-h-0 flex-1"
             >
               {showTimeline && timeline && (
                 <>
@@ -157,7 +164,6 @@ function App() {
                       grouping={grouping}
                       model={timeline}
                       cache={cache}
-                      passing={passing}
                       range={range}
                       onRange={setRange}
                       selected={selected}
@@ -172,8 +178,7 @@ function App() {
                   <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
                     <ExchangeList
                       grouping={grouping}
-                      filters={filters}
-                      onFilters={setFilters}
+                      items={matching}
                       range={range}
                       onRange={setRange}
                       cache={cache}
