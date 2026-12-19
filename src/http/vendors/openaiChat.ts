@@ -52,11 +52,15 @@ function tools(body: JsonObject): ToolDefinition[] {
 function chatUsage(u: JsonValue | undefined): ModelCall['usage'] {
   if (!isObject(u)) return undefined
   const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {}
+  // Some gateways report the prompt only as cache hit + miss counts.
+  const hit = num(u.prompt_cache_hit_tokens)
+  const miss = num(u.prompt_cache_miss_tokens)
   return {
-    input: num(u.prompt_tokens),
+    input: num(u.prompt_tokens) ?? (hit !== undefined || miss !== undefined ? (hit ?? 0) + (miss ?? 0) : undefined),
     output: num(u.completion_tokens),
     total: num(u.total_tokens),
-    cacheRead: num(details.cached_tokens),
+    cacheRead: num(details.cached_tokens) ?? hit,
+    cacheWrite: num(details.cache_write_tokens),
   }
 }
 

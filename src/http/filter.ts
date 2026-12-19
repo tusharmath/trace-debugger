@@ -1,7 +1,8 @@
-/** Filtering the exchange list by text, host, vendor, outcome and conversation; results keep start order. */
+/** Filtering the exchange list by text, host, vendor, outcome, conversation and time window; results keep start order. */
 
 import { parseUrl } from './exchange'
 import type { AnalysedExchange, Grouping } from './group'
+import { exchangeSpan, overlaps, type TimeRange } from './timeline'
 
 export interface ExchangeFilters {
   query: string
@@ -13,8 +14,15 @@ export interface ExchangeFilters {
 
 export const EMPTY_FILTERS: ExchangeFilters = { query: '', host: '', vendors: [], outcomes: [], group: '' }
 
-/** Exchanges that pass the filters, in file order. */
-export function filterExchanges(grouping: Grouping, filters: ExchangeFilters): AnalysedExchange[] {
+/**
+ * Exchanges that pass the filters, in start order. With a `range` (the
+ * timeline's window), only exchanges that overlap it pass.
+ */
+export function filterExchanges(
+  grouping: Grouping,
+  filters: ExchangeFilters,
+  range: TimeRange | null = null,
+): AnalysedExchange[] {
   const q = filters.query.toLowerCase()
   return grouping.ordered.filter(({ exchange, call }) => {
     const { host } = parseUrl(exchange.url)
@@ -24,6 +32,11 @@ export function filterExchanges(grouping: Grouping, filters: ExchangeFilters): A
     if (filters.group) {
       const g = grouping.groupOf.get(exchange.index)
       if (filters.group === 'ungrouped' ? g !== undefined : g !== filters.group) return false
+    }
+    if (range) {
+      // An exchange without a readable start time is not on the timeline, so no window holds it.
+      const span = exchangeSpan(exchange)
+      if (!span || !overlaps(span, range)) return false
     }
     if (
       q &&

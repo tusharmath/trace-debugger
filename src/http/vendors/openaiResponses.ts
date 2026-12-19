@@ -86,6 +86,7 @@ function responsesUsage(u: JsonValue | undefined): ModelCall['usage'] {
     output: num(u.output_tokens),
     total: num(u.total_tokens),
     cacheRead: num(details.cached_tokens),
+    cacheWrite: num(details.cache_write_tokens),
   }
 }
 

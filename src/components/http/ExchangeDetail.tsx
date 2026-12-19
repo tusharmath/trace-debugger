@@ -7,12 +7,15 @@ import { ConversationTree } from '@/components/ConversationTree'
 import { MessageInspector } from '@/components/MessageInspector'
 import { buildConversation } from '@/lib/conversationTree'
 import { buildBranchLocalOrdinals } from '@/lib/displayId'
+import { describeVerdict, type CacheResult } from '@/http/cache'
 import { formatBytes, formatMs, header, ttfb } from '@/http/exchange'
 import type { Exchange, HeaderPair, RequestPart, ResponsePart } from '@/http/format'
 import { sseEvents, type SseEvent } from '@/http/sse'
 import { VENDOR_LABELS, type ModelCall } from '@/http/vendors'
 import type { JsonValue, TraceMessage } from '@/types/trace'
 import { OutcomeBadge, StatusBadge } from './badges'
+import { CacheBar } from './CacheBar'
+import { cacheTitle, percent, verdictColor } from './cacheText'
 
 function Row({ name, value }: { name: string; value: React.ReactNode }) {
   return (
@@ -190,7 +193,15 @@ function ToolsView({ call }: { call: ModelCall }) {
   )
 }
 
-export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: ModelCall | null }) {
+export function ExchangeDetail({
+  exchange,
+  call,
+  cache,
+}: {
+  exchange: Exchange
+  call: ModelCall | null
+  cache?: CacheResult
+}) {
   const usage = call?.usage
   return (
     <div className="px-3 py-2">
@@ -274,6 +285,21 @@ export function ExchangeDetail({ exchange, call }: { exchange: Exchange; call: M
                           .filter(Boolean)
                           .join(' · ') || '—'
                       : '—'
+                  }
+                />
+                <Row
+                  name="cache"
+                  value={
+                    cache?.stats.reported ? (
+                      <span className="flex flex-wrap items-center gap-1.5" title={cacheTitle(cache)}>
+                        <CacheBar stats={cache.stats} className="w-16" />
+                        <span className={verdictColor(cache)}>
+                          {percent(cache.stats.hitRate)} of the prompt read from cache · {describeVerdict(cache)}
+                        </span>
+                      </span>
+                    ) : (
+                      '—'
+                    )
                   }
                 />
                 <Row name="messages" value={call.messages.length} />

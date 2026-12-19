@@ -1,14 +1,18 @@
-import { useMemo } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { Search } from 'lucide-react'
+import { Search, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import type { CacheResult } from '@/http/cache'
 import { OUTCOMES, type Outcome } from '@/http/format'
 import { filterExchanges, type ExchangeFilters } from '@/http/filter'
 import { formatBytes, formatMs, parseUrl, ttfb } from '@/http/exchange'
 import type { Grouping } from '@/http/group'
+import type { TimeRange } from '@/http/timeline'
 import { VENDOR_LABELS, type Vendor } from '@/http/vendors'
 import { OutcomeBadge, StatusBadge, VendorMark } from './badges'
+import { CacheCell } from './CacheBar'
 
 const VENDORS: (Vendor | 'other')[] = ['anthropic', 'openai-responses', 'openai-chat', 'gemini', 'other']
 const VENDOR_SHORT: Record<Vendor | 'other', string> = {
@@ -23,16 +27,38 @@ interface ExchangeListProps {
   grouping: Grouping
   filters: ExchangeFilters
   onFilters: (f: ExchangeFilters) => void
+  /** The timeline's window; only exchanges that overlap it are listed. */
+  range: TimeRange | null
+  onRange: (range: TimeRange | null) => void
+  cache: Map<number, CacheResult>
   selected: number | null
   onSelect: (index: number) => void
 }
 
-export function ExchangeList({ grouping, filters, onFilters, selected, onSelect }: ExchangeListProps) {
+const COLUMNS = 'grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_2.25rem_4.25rem_3.75rem_3.75rem_3.75rem_4rem]'
+
+export function ExchangeList({
+  grouping,
+  filters,
+  onFilters,
+  range,
+  onRange,
+  cache,
+  selected,
+  onSelect,
+}: ExchangeListProps) {
   const hosts = useMemo(
     () => [...new Set(grouping.ordered.map((a) => parseUrl(a.exchange.url).host))].sort(),
     [grouping],
   )
-  const visible = useMemo(() => filterExchanges(grouping, filters), [grouping, filters])
+  // The window changes on every frame of a timeline drag; the list follows when it can.
+  const window = useDeferredValue(range)
+  const visible = useMemo(() => filterExchanges(grouping, filters, window), [grouping, filters, window])
+  const list = useRef<HTMLDivElement>(null)
+  // Keep a row picked on the timeline in sight.
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
   const outcomeCounts = useMemo(() => {
     const counts = new Map<Outcome, number>()
     for (const a of grouping.ordered) counts.set(a.exchange.outcome, (counts.get(a.exchange.outcome) ?? 0) + 1)
@@ -116,12 +142,29 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+          {range && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="ml-auto h-5 rounded-none px-1.5 font-mono text-[10px]"
+              title="Only exchanges in the timeline's window are listed. Click to show the whole trace."
+              onClick={() => onRange(null)}
+            >
+              in window
+              <X />
+            </Button>
+          )}
+          <span className={cn('font-mono text-[10px] text-muted-foreground', !range && 'ml-auto')}>
             {visible.length}/{grouping.ordered.length}
           </span>
         </div>
       </div>
-      <div className="grid shrink-0 grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_2.25rem_4.25rem_3.75rem_3.75rem_4rem] gap-x-1.5 border-b border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+      <div
+        className={cn(
+          'grid shrink-0 gap-x-1.5 border-b border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground',
+          COLUMNS,
+        )}
+      >
         <span />
         <span>method</span>
         <span>host + path</span>
@@ -129,9 +172,12 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
         <span>outcome</span>
         <span className="text-right">ttfb</span>
         <span className="text-right">total</span>
+        <span className="text-right" title="Share of the prompt read from the cache">
+          cache
+        </span>
         <span className="text-right">size</span>
       </div>
-      <div role="listbox" aria-label="Exchanges" className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={list} role="listbox" aria-label="Exchanges" className="min-h-0 flex-1 overflow-y-auto">
         {visible.length === 0 && (
           <div className="p-4 text-center text-xs text-muted-foreground">No exchanges match.</div>
         )}
@@ -146,7 +192,8 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               aria-selected={selected === exchange.index}
               onClick={() => onSelect(exchange.index)}
               className={cn(
-                'grid cursor-pointer grid-cols-[1.75rem_2.75rem_minmax(0,1fr)_2.25rem_4.25rem_3.75rem_3.75rem_4rem] items-center gap-x-1.5 border-b border-border px-1.5 py-1 text-xs',
+                'grid cursor-pointer items-center gap-x-1.5 border-b border-border px-1.5 py-1 text-xs',
+                COLUMNS,
                 selected === exchange.index ? 'bg-primary/10' : 'hover:bg-muted/50',
               )}
             >
@@ -164,6 +211,7 @@ export function ExchangeList({ grouping, filters, onFilters, selected, onSelect 
               </span>
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(ttfb(exchange))}</span>
               <span className="text-right font-mono text-[11px] tabular-nums">{formatMs(exchange.duration_ms)}</span>
+              <CacheCell result={cache.get(exchange.index)} />
               <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">
                 {formatBytes(size)}
               </span>
