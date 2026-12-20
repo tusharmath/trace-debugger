@@ -28,3 +28,13 @@ export function userIdSession(userId: string): string | undefined {
 export function userIdFor(session: string): string {
   return JSON.stringify({ session_id: session })
 }
+
+/**
+ * True for a value a recorder or a proxy wrote in place of the real one
+ * (`[removed]`, `<redacted>`, `***`). Every call carries the same
+ * placeholder, so it identifies no session.
+ */
+export function isScrubbed(value: string): boolean {
+  const v = value.trim()
+  return v === '' || /^(\[[^\]]*\]|<[^>]*>|\*+|x+|redacted|removed|masked|hidden)$/i.test(v)
+}

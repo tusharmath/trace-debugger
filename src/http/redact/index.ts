@@ -21,7 +21,7 @@
 import type { JsonObject, JsonValue } from '@/types/trace'
 import { blobReference } from '../blob'
 import { TRACE_FORMAT, TRACE_VERSION, type SourceLine, type TraceFile } from '../format'
-import { userIdFor, userIdSession } from '../session'
+import { isScrubbed, userIdFor, userIdSession } from '../session'
 import { sseField, sseFrames, sseLines } from '../sse'
 import { placeholder } from '../utf8'
 import { detectVendor, type Vendor } from '../vendors'
@@ -115,7 +115,8 @@ export function redactContentType(value: string): string {
 function redactHeader(name: string, value: string, walk: Walk): [string, string] {
   const lower = name.toLowerCase()
   if (value === '[removed]' && REMOVED_CREDENTIAL_HEADERS.has(lower)) return [name, value]
-  if (SESSION_HEADERS.has(lower)) return [name, walk.sessions.get(value)]
+  // A scrubbed session id stays a placeholder: a pseudonym would turn it into one session for every call.
+  if (SESSION_HEADERS.has(lower)) return [name, isScrubbed(value) ? '[removed]' : walk.sessions.get(value)]
   if (lower === 'content-type') return [name, redactContentType(value)]
   if (KEEP_HEADERS.has(lower)) return [name, value]
   if (RATELIMIT_PREFIXES.some((p) => lower.startsWith(p)) && /^[a-z0-9-]{1,64}$/.test(lower)) {

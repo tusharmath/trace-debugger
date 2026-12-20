@@ -73,6 +73,8 @@ function App() {
   }, [range, timeline])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])
   const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
+  const groupsById = useMemo(() => new Map(grouping?.groups.map((g) => [g.id, g])), [grouping])
+  const currentBranch = current ? grouping?.branchOf.get(current.exchange.index) : undefined
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
 
   return (
@@ -220,6 +222,7 @@ function App() {
                 >
                   <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
                     <ExchangeList
+                      key={loadId}
                       grouping={grouping}
                       items={matching}
                       range={shownRange}
@@ -240,6 +243,8 @@ function App() {
                         exchange={current.exchange}
                         call={current.call}
                         cache={cache.get(current.exchange.index)}
+                        group={currentBranch ? groupsById.get(currentBranch.group) : undefined}
+                        branch={currentBranch}
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">

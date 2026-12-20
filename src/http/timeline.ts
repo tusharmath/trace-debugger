@@ -55,7 +55,7 @@ export function overlaps(span: TimeRange, range: TimeRange): boolean {
  * tracks that hold a bar are kept, and the domain fits the bars.
  */
 export function buildTimeline(grouping: Grouping, items: AnalysedExchange[] = grouping.ordered): TimelineModel {
-  const tracks: TimelineTrack[] = grouping.groups.map((g) => ({ id: g.id, label: g.label, lanes: 0 }))
+  const tracks: TimelineTrack[] = grouping.groups.map((g) => ({ id: g.id, label: g.preview || g.label, lanes: 0 }))
   const trackOf = new Map(tracks.map((t, i) => [t.id, i]))
   /** End time of the last bar in each lane, per track. */
   const laneEnds: number[][] = tracks.map(() => [])
