@@ -128,6 +128,22 @@ function reusedInOrder(mine: string[], theirs: string[]): number {
   return count
 }
 
+/**
+ * How many of the last entries of `theirs` appear in `mine` as one unbroken
+ * run: what a request still sends of the end of an earlier one.
+ */
+function reusedTail(mine: string[], theirs: string[]): number {
+  if (theirs.length === 0) return 0
+  const last = theirs[theirs.length - 1]
+  let best = 0
+  for (let at = mine.indexOf(last); at !== -1; at = mine.indexOf(last, at + 1)) {
+    let n = 0
+    while (n <= at && n < theirs.length && mine[at - n] === theirs[theirs.length - 1 - n]) n++
+    best = Math.max(best, n)
+  }
+  return best
+}
+
 function cmp<T>(a: T, b: T): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
@@ -210,23 +226,31 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
   }
 
   /**
-   * The branch whose latest request `sigs` still sends the most of, when
+   * The branch whose latest request `sigs` still sends the end of, when
    * their starts differ: a changed system prompt, or a compaction that
-   * rewrote the first messages too.
+   * rewrote the first messages too. Only an unbroken run up to the branch's
+   * last message counts, so two threads that merely repeat a short message
+   * stay apart. Among equals, the branch `sigs` drops the least of wins,
+   * then the one used last.
    */
   const matchReuse = (branches: Branch[], sigs: string[]): Branch | undefined => {
-    let best: Branch | undefined
-    let most = COMPACTION_REUSE - 1
+    let best: { branch: Branch; reused: number; dropped: number } | undefined
     for (const branch of branches) {
       const tip = tips.get(branch) ?? []
       const shared = sharedPrefix(tip, sigs)
-      const reused = reusedInOrder(sigs.slice(shared), tip.slice(shared))
-      if (reused > most || (reused === most && best && (touched.get(branch) ?? 0) > (touched.get(best) ?? 0))) {
-        most = reused
-        best = branch
-      }
+      const reused = reusedTail(sigs.slice(shared), tip.slice(shared))
+      if (reused < COMPACTION_REUSE) continue
+      const dropped = tip.length - shared - reused
+      const better =
+        !best ||
+        reused > best.reused ||
+        (reused === best.reused &&
+          (dropped !== best.dropped
+            ? dropped < best.dropped
+            : (touched.get(branch) ?? 0) > (touched.get(best.branch) ?? 0)))
+      if (better) best = { branch, reused, dropped }
     }
-    return best
+    return best?.branch
   }
 
   const newGroup = (basis: ConversationGroup['basis'], label: string, session?: string): ConversationGroup => {
@@ -316,16 +340,24 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
       else if (found && shares(found.shared)) branch = fork(group, found.branch, found.shared, sigs)
       else {
         // One session, another start: still the same thread when it sends the later messages again.
-        const kept = matchReuse(group.branches, sigs)
-        if (kept) branch = fork(group, kept, sharedPrefix(tips.get(kept) ?? [], sigs), sigs)
+        const source = matchReuse(group.branches, sigs)
+        if (source) branch = fork(group, source, sharedPrefix(tips.get(source) ?? [], sigs), sigs)
       }
     } else {
       const found = match(
         groups.flatMap((g) => (g.basis === 'prefix' ? g.branches : [])),
         sigs,
       )
-      // Without a session, two runs of one prompt share the prompt; only a shared reply makes one an edit of the other.
-      if (found && (found.extends || shares(found.shared, 'assistant'))) {
+      // Without a session, two runs of one prompt share the prompt; only a shared reply makes one an edit
+      // of the other. A run that sent the prompt again into this branch continues from there.
+      const resent = (b: Branch, shared: number) =>
+        b.exchanges.slice(1).some((a) => sent.get(a.exchange.index) === shared)
+      if (
+        found &&
+        (found.extends ||
+          shares(found.shared, 'assistant') ||
+          (shares(found.shared) && resent(found.branch, found.shared)))
+      ) {
         group = groupById.get(found.branch.group)!
         branch = found.extends ? found.branch : fork(group, found.branch, found.shared, sigs)
       } else {

@@ -81,7 +81,7 @@ describe('session ids', () => {
     ]) {
       expect(isScrubbed(v), v).toBe(true)
     }
-    for (const v of ['cb92bbe8-37c1-72da-7d98-e5dc9ba60673', 'session-1', 'sess-abc']) {
+    for (const v of ['cb92bbe8-37c1-72da-7d98-e5dc9ba60673', 'session-1', 'sess-abc', '0', '00', 'ses_0']) {
       expect(isScrubbed(v), v).toBe(false)
     }
   })
@@ -110,6 +110,36 @@ describe('session ids', () => {
       ['prefix', [0, 2]],
       ['prefix', [1]],
     ])
+  })
+
+  it('keeps a scrubbed prompt_cache_key a placeholder when redacting', () => {
+    const header =
+      '{"type":"header","format":"forge-http-trace","version":1,"started_at":"t","forge_version":"1","host":"local"}'
+    const chat = (id: string, text: string) =>
+      JSON.stringify({
+        type: 'exchange',
+        id,
+        started_at: `2026-12-20T01:00:0${id}.000Z`,
+        method: 'POST',
+        url: 'https://api.openai.com/v1/chat/completions',
+        request: {
+          headers: [],
+          body: { model: 'gpt', prompt_cache_key: '[removed]', messages: [{ role: 'user', content: text }] },
+        },
+        response: { status: 200, headers: [['content-type', 'application/json']], body: { choices: [] } },
+        duration_ms: 1,
+        outcome: 'complete',
+      })
+    const text = [header, chat('1', 'short'), chat('2', 'a longer question')].join('\n') + '\n'
+    const redacted = readTrace(redactTrace(readTrace(text, 't')), 't')
+    expect(redacted.exchanges[0].request.body).toMatchObject({ prompt_cache_key: '[removed]' })
+    expect(groupExchanges(redacted.exchanges).groups).toHaveLength(2)
+  })
+
+  it('groups by a session id of "0"', () => {
+    const zero = { headers: [['x-claude-code-session-id', '0']] as [string, string][] }
+    const g = groupExchanges([call(0, ['q1'], zero), call(1, ['another question'], zero)])
+    expect(g.groups.map((x) => x.basis)).toEqual(['session'])
   })
 
   it('names the messages of a call after its conversation', () => {
@@ -280,6 +310,61 @@ describe('branches', () => {
       call(3, ['Summarise the repo', 'A trace viewer.', 'Thanks']),
     ])
     expect(shape(g)).toEqual(['g1.1 root -: 0,1', 'g2.1 root -: 2,3'])
+  })
+
+  it('keeps two threads of one session apart when they only repeat short messages', () => {
+    const agent = { ...session, system: 'agent' }
+    const g = groupExchanges([
+      call(0, ['Explore auth', 'Reading.', 'continue', 'Done.', 'thanks'], agent),
+      call(1, ['Explore billing', 'Reading.', 'continue'], agent),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0', 'g1.2 root -: 1'])
+  })
+
+  it('makes two threads that send one history again under new system prompts siblings', () => {
+    const g = groupExchanges([
+      call(0, ['q1', 'a1', 'q2'], session),
+      call(1, ['q1', 'a1', 'q2', 'a2', 'q3'], { ...session, system: 'agent A' }),
+      call(2, ['q1', 'a1', 'q2', 'b2', 'r3'], { ...session, system: 'agent B' }),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0', 'g1.2 compaction g1.1: 1', 'g1.3 compaction g1.1: 2'])
+    expect(branch(g, 'g1.3').fork).toMatchObject({ dropped: 1, reused: 3 })
+  })
+
+  it('continues the branch that shares more, not a stub it extends', () => {
+    const g = groupExchanges([
+      call(0, ['q1'], session),
+      call(1, ['q1', 'a1', 'q2'], session),
+      call(2, ['q1', 'a1', 'q2', 'a2', 'q3'], session),
+      call(3, ['q1'], session),
+      call(4, ['q1', 'a1', 'q2', 'a2', 'q3 edited'], session),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0,1,2', 'g1.2 edit g1.1: 3', 'g1.3 edit g1.1: 4'])
+  })
+
+  it('keeps each run of one prompt in one conversation when the runs interleave, without a session', () => {
+    const g = groupExchanges([
+      call(0, ['Summarise the repo']),
+      call(1, ['Summarise the repo']),
+      call(2, ['Summarise the repo', 'It is a debugger.', 'Shorter']),
+      call(3, ['Summarise the repo', 'A trace viewer.', 'Thanks']),
+    ])
+    expect(g.groupOf.get(3)).toBe(g.groupOf.get(1))
+  })
+
+  it('groups and draws a session that compacts on every call', () => {
+    // Every call opens with a message of its own and sends the last two of the call before again.
+    const g = groupExchanges(
+      Array.from({ length: 3000 }, (_, k) =>
+        call(k, [`start ${k}`, `x${k}`, `y${k}`, `x${k + 1}`, `y${k + 1}`], session),
+      ),
+    )
+    expect(g.groups[0].branches).toHaveLength(3000)
+    expect(g.groups[0].branches[2999]).toMatchObject({ kind: 'compaction', parent: 'g1.2999', depth: 2999 })
+    const rows = buildTreeRows(g, g.ordered)
+    expect(rows).toHaveLength(1 + 3000 + 2999)
+    // In line: one column, however long the chain.
+    expect(Math.max(...rows.map((r) => r.depth))).toBe(1)
   })
 
   it('never throws on calls without messages', () => {

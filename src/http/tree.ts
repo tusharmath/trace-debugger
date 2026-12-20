@@ -74,40 +74,58 @@ export function buildTreeRows(
 ): TreeRow[] {
   const shown = new Set(items.map((a) => a.exchange.index))
   const rows: TreeRow[] = []
-  const counts = new Map<Branch, number>()
   /** Shown calls in a branch and the branches below it. */
-  const count = (branch: Branch): number => {
-    let n = counts.get(branch)
-    if (n === undefined) {
-      n = branch.exchanges.filter((a) => shown.has(a.exchange.index)).length
-      for (const child of branch.children) n += count(child)
+  const counts = new Map<Branch, number>()
+  for (const group of grouping.groups) {
+    // A branch is listed after its parent, so going backwards its children are counted first.
+    for (const branch of group.branches.toReversed()) {
+      let n = branch.exchanges.filter((a) => shown.has(a.exchange.index)).length
+      for (const child of branch.children) n += counts.get(child) ?? 0
       counts.set(branch, n)
     }
-    return n
+  }
+  const count = (branch: Branch) => counts.get(branch) ?? 0
+
+  /** A branch being drawn: its calls from `next` on, and the forks still to draw under the call before that. */
+  interface Frame {
+    branch: Branch
+    depth: number
+    level: number
+    next: number
+    forks: Branch[]
   }
 
-  /** A branch's own calls at `depth`, each followed by the branches that left from it. */
-  const emitCalls = (branch: Branch, depth: number, level: number) => {
-    const last = branch.exchanges[branch.exchanges.length - 1]
-    for (const item of branch.exchanges) {
+  /**
+   * A branch's own calls at `depth`, each followed by the branches that left
+   * from it. A loop over a stack, not recursion: a session that compacts on
+   * every call is a chain as deep as it is long.
+   */
+  const emitCalls = (root: Branch, rootDepth: number, rootLevel: number) => {
+    const stack: Frame[] = [{ branch: root, depth: rootDepth, level: rootLevel, next: 0, forks: [] }]
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]
+      const { branch, depth, level } = frame
+      const child = frame.forks.shift()
+      if (child) {
+        if (count(child) === 0) continue
+        const open = !collapsed.has(child.id)
+        rows.push({ type: 'branch', key: child.id, depth, level, open, calls: count(child), branch: child })
+        // Nothing of this branch follows a compaction after its last call: it continues in line.
+        // Its calls are one level below its row all the same.
+        const inline = child.kind === 'compaction' && frame.next === branch.exchanges.length && frame.forks.length === 0
+        if (open) stack.push({ branch: child, depth: inline ? depth : depth + 1, level: level + 1, next: 0, forks: [] })
+        continue
+      }
+      const item = branch.exchanges[frame.next]
+      if (!item) {
+        stack.pop()
+        continue
+      }
+      frame.next += 1
       const index = item.exchange.index
       if (shown.has(index)) rows.push({ type: 'exchange', key: `x${index}`, depth, level, item })
-      const forks = branch.children.filter((c) => c.fork?.after === index)
-      forks.forEach((child, i) => {
-        // Nothing of this branch follows a compaction after its last call: it continues in line.
-        const inline = child.kind === 'compaction' && item === last && i === forks.length - 1
-        emitBranch(child, depth, inline ? depth : depth + 1, level)
-      })
+      frame.forks = branch.children.filter((c) => c.fork?.after === index)
     }
-  }
-
-  /** A branch's row, with its calls at `callDepth`; they are one level below the row wherever they are drawn. */
-  const emitBranch = (branch: Branch, depth: number, callDepth: number, level: number) => {
-    const calls = count(branch)
-    if (calls === 0) return
-    const open = !collapsed.has(branch.id)
-    rows.push({ type: 'branch', key: branch.id, depth, level, open, calls, branch })
-    if (open) emitCalls(branch, callDepth, level + 1)
   }
 
   for (const group of grouping.groups) {
@@ -119,8 +137,11 @@ export function buildTreeRows(
     if (!open) continue
     roots.forEach((root, i) => {
       // The first thread is the conversation itself; a later one gets a row of its own.
-      if (i === 0) emitCalls(root, 1, 2)
-      else emitBranch(root, 1, 2, 2)
+      if (i === 0) return emitCalls(root, 1, 2)
+      if (count(root) === 0) return
+      const unfolded = !collapsed.has(root.id)
+      rows.push({ type: 'branch', key: root.id, depth: 1, level: 2, open: unfolded, calls: count(root), branch: root })
+      if (unfolded) emitCalls(root, 2, 3)
     })
   }
 

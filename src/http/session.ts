@@ -40,5 +40,8 @@ const PLACEHOLDER_WORDS = /^\W*(redacted|removed|masked|hidden|scrubbed|null|und
  */
 export function isScrubbed(value: string): boolean {
   const v = value.trim()
-  return /^[x0*#._-]*$/i.test(v) || /^(\[[^\]]*\]|<[^>]*>)$/.test(v) || PLACEHOLDER_WORDS.test(v)
+  return (
+    // A mask; zeros only as a long run, since `0` is a fair id.
+    /^[x*#._-]*$/i.test(v) || /^[0-]{8,}$/.test(v) || /^(\[[^\]]*\]|<[^>]*>)$/.test(v) || PLACEHOLDER_WORDS.test(v)
+  )
 }
