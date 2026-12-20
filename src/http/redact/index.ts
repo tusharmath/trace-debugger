@@ -108,6 +108,14 @@ export function redactContentType(value: string): string {
 }
 
 /**
+ * A session id's pseudonym. A scrubbed id stays a placeholder: a pseudonym
+ * would turn it into one real-looking session shared by every call.
+ */
+function pseudonymise(session: string, walk: Walk): string {
+  return isScrubbed(session) ? '[removed]' : walk.sessions.get(session)
+}
+
+/**
  * A header's name and value. Names are kept for diagnostic, session and
  * credential headers (the recorder already wrote `[removed]` for those);
  * any other name could itself be sensitive, so it becomes `x-redacted-<n>`.
@@ -115,8 +123,7 @@ export function redactContentType(value: string): string {
 function redactHeader(name: string, value: string, walk: Walk): [string, string] {
   const lower = name.toLowerCase()
   if (value === '[removed]' && REMOVED_CREDENTIAL_HEADERS.has(lower)) return [name, value]
-  // A scrubbed session id stays a placeholder: a pseudonym would turn it into one session for every call.
-  if (SESSION_HEADERS.has(lower)) return [name, isScrubbed(value) ? '[removed]' : walk.sessions.get(value)]
+  if (SESSION_HEADERS.has(lower)) return [name, pseudonymise(value, walk)]
   if (lower === 'content-type') return [name, redactContentType(value)]
   if (KEEP_HEADERS.has(lower)) return [name, value]
   if (RATELIMIT_PREFIXES.some((p) => lower.startsWith(p)) && /^[a-z0-9-]{1,64}$/.test(lower)) {
@@ -293,7 +300,7 @@ function redactString(value: string, spec: Spec, walk: Walk): string {
     case 'enum':
       return IDENTIFIER.test(value) ? value : placeholder(value)
     case 'session':
-      return walk.sessions.get(value)
+      return pseudonymise(value, walk)
     default:
       return placeholder(value)
   }
@@ -355,7 +362,7 @@ function opaqueEntry(out: JsonObject, k: string, v: JsonValue, walk: Walk) {
 function redactUserId(value: JsonValue, walk: Walk): JsonValue {
   if (typeof value !== 'string') return redactValue(value, 'opaque', walk)
   const session = userIdSession(value)
-  return session ? userIdFor(walk.sessions.get(session)) : placeholder(value)
+  return session ? userIdFor(pseudonymise(session, walk)) : placeholder(value)
 }
 
 /** Request bodies need `metadata.user_id` handled before the generic walk. */

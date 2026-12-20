@@ -11,12 +11,25 @@
 
 import { previewOf, type AnalysedExchange, type Branch, type ConversationGroup, type Grouping } from './group'
 
+/** Fields every row has. `depth` is how far it is indented; `level` is its 1-based level in the tree. */
+interface RowBase {
+  key: string
+  depth: number
+  level: number
+}
+
+/** A row that folds the rows below it; `calls` counts the shown exchanges it holds. */
+interface NodeBase extends RowBase {
+  open: boolean
+  calls: number
+}
+
 export type TreeRow =
-  | { type: 'group'; key: string; depth: number; open: boolean; calls: number; group: ConversationGroup }
-  | { type: 'branch'; key: string; depth: number; open: boolean; calls: number; branch: Branch }
+  | (NodeBase & { type: 'group'; group: ConversationGroup })
+  | (NodeBase & { type: 'branch'; branch: Branch })
   /** Exchanges outside every conversation. */
-  | { type: 'other'; key: string; depth: number; open: boolean; calls: number }
-  | { type: 'exchange'; key: string; depth: number; item: AnalysedExchange }
+  | (NodeBase & { type: 'other' })
+  | (RowBase & { type: 'exchange'; item: AnalysedExchange })
 
 export const OTHER_KEY = 'other'
 
@@ -74,26 +87,27 @@ export function buildTreeRows(
   }
 
   /** A branch's own calls at `depth`, each followed by the branches that left from it. */
-  const emitCalls = (branch: Branch, depth: number) => {
+  const emitCalls = (branch: Branch, depth: number, level: number) => {
     const last = branch.exchanges[branch.exchanges.length - 1]
     for (const item of branch.exchanges) {
       const index = item.exchange.index
-      if (shown.has(index)) rows.push({ type: 'exchange', key: `x${index}`, depth, item })
+      if (shown.has(index)) rows.push({ type: 'exchange', key: `x${index}`, depth, level, item })
       const forks = branch.children.filter((c) => c.fork?.after === index)
       forks.forEach((child, i) => {
         // Nothing of this branch follows a compaction after its last call: it continues in line.
         const inline = child.kind === 'compaction' && item === last && i === forks.length - 1
-        emitBranch(child, depth, inline ? depth : depth + 1)
+        emitBranch(child, depth, inline ? depth : depth + 1, level)
       })
     }
   }
 
-  const emitBranch = (branch: Branch, depth: number, callDepth: number) => {
+  /** A branch's row, with its calls at `callDepth`; they are one level below the row wherever they are drawn. */
+  const emitBranch = (branch: Branch, depth: number, callDepth: number, level: number) => {
     const calls = count(branch)
     if (calls === 0) return
     const open = !collapsed.has(branch.id)
-    rows.push({ type: 'branch', key: branch.id, depth, open, calls, branch })
-    if (open) emitCalls(branch, callDepth)
+    rows.push({ type: 'branch', key: branch.id, depth, level, open, calls, branch })
+    if (open) emitCalls(branch, callDepth, level + 1)
   }
 
   for (const group of grouping.groups) {
@@ -101,20 +115,30 @@ export function buildTreeRows(
     const calls = roots.reduce((n, b) => n + count(b), 0)
     if (calls === 0) continue
     const open = !collapsed.has(group.id)
-    rows.push({ type: 'group', key: group.id, depth: 0, open, calls, group })
+    rows.push({ type: 'group', key: group.id, depth: 0, level: 1, open, calls, group })
     if (!open) continue
     roots.forEach((root, i) => {
       // The first thread is the conversation itself; a later one gets a row of its own.
-      if (i === 0) emitCalls(root, 1)
-      else emitBranch(root, 1, 2)
+      if (i === 0) emitCalls(root, 1, 2)
+      else emitBranch(root, 1, 2, 2)
     })
   }
 
   const other = grouping.ungrouped.filter((a) => shown.has(a.exchange.index))
   if (other.length > 0) {
     const open = !collapsed.has(OTHER_KEY)
-    rows.push({ type: 'other', key: OTHER_KEY, depth: 0, open, calls: other.length })
-    if (open) for (const item of other) rows.push({ type: 'exchange', key: `x${item.exchange.index}`, depth: 1, item })
+    rows.push({ type: 'other', key: OTHER_KEY, depth: 0, level: 1, open, calls: other.length })
+    if (open) {
+      for (const item of other)
+        rows.push({ type: 'exchange', key: `x${item.exchange.index}`, depth: 1, level: 2, item })
+    }
   }
   return rows
+}
+
+/** `collapsed` without the keys that hide exchange `index`; the same set when none does. */
+export function reveal(grouping: Grouping, index: number, collapsed: ReadonlySet<string>): ReadonlySet<string> {
+  const above = ancestorKeys(grouping, index)
+  if (!above.some((key) => collapsed.has(key))) return collapsed
+  return new Set([...collapsed].filter((key) => !above.includes(key)))
 }

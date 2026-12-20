@@ -18,7 +18,7 @@ import { filterByRange } from '@/http/filter'
 import { formatBytes, formatMs, parseUrl, ttfb } from '@/http/exchange'
 import type { AnalysedExchange, Grouping } from '@/http/group'
 import type { TimeRange } from '@/http/timeline'
-import { ancestorKeys, buildTreeRows, describeBranch, type TreeRow } from '@/http/tree'
+import { buildTreeRows, describeBranch, reveal, type TreeRow } from '@/http/tree'
 import { OutcomeBadge, StatusBadge, VendorMark } from './badges'
 import { CacheCell } from './CacheBar'
 
@@ -31,6 +31,8 @@ interface ExchangeListProps {
   onRange: (range: TimeRange | null) => void
   cache: Map<number, CacheResult>
   selected: number | null
+  /** Changes when the selection is made again elsewhere, so a folded row of the same exchange unfolds. */
+  revealKey: number
   onSelect: (index: number) => void
 }
 
@@ -53,23 +55,23 @@ interface ExchangeRowProps {
   item: AnalysedExchange
   /** The conversation or branch to name on the row; the tree names it on the rows above instead. */
   tag: string | null
-  /** Tree level; `null` in the flat list. */
-  depth: number | null
+  /** Where the row sits in the tree; `null` in the flat list. */
+  place: { depth: number; level: number } | null
   cache: CacheResult | undefined
   selected: boolean
   onSelect: (index: number) => void
 }
 
-function ExchangeRow({ item: { exchange, call }, tag, depth, cache, selected, onSelect }: ExchangeRowProps) {
+function ExchangeRow({ item: { exchange, call }, tag, place, cache, selected, onSelect }: ExchangeRowProps) {
   const { host, pathAndQuery } = parseUrl(exchange.url)
   const size = exchange.sizes.request + (exchange.sizes.response ?? 0)
   return (
     <div
-      role={depth === null ? 'option' : 'treeitem'}
-      aria-level={depth === null ? undefined : depth + 1}
+      role={place ? 'treeitem' : 'option'}
+      aria-level={place?.level}
       aria-selected={selected}
       onClick={() => onSelect(exchange.index)}
-      style={depth === null ? undefined : indent(depth)}
+      style={place ? indent(place.depth) : undefined}
       className={cn(
         'grid cursor-pointer items-center gap-x-1.5 border-b border-border px-1.5 py-1 text-xs',
         COLUMNS,
@@ -132,7 +134,7 @@ function NodeRow({ row, onToggle }: NodeRowProps) {
         ? 'Compaction: the request dropped or replaced earlier messages and kept later ones'
         : branch.kind === 'edit'
           ? 'Edit: the request kept the history up to a message and continued differently'
-          : 'A thread that shares no message with the ones above'
+          : 'A thread of this conversation that continues none of the ones above'
   } else {
     icon = <Waypoints className="size-3 shrink-0 text-muted-foreground" />
     name = null
@@ -148,7 +150,7 @@ function NodeRow({ row, onToggle }: NodeRowProps) {
   return (
     <div
       role="treeitem"
-      aria-level={row.depth + 1}
+      aria-level={row.level}
       aria-expanded={row.open}
       aria-selected={false}
       tabIndex={0}
@@ -198,7 +200,7 @@ const Rows = memo(function Rows({ visible, grouping, collapsed, onToggle, cache,
         key={item.exchange.index}
         item={item}
         tag={conversationTag(grouping, item.exchange.index)}
-        depth={null}
+        place={null}
         cache={cache.get(item.exchange.index)}
         selected={selected === item.exchange.index}
         onSelect={onSelect}
@@ -211,7 +213,7 @@ const Rows = memo(function Rows({ visible, grouping, collapsed, onToggle, cache,
         key={row.key}
         item={row.item}
         tag={null}
-        depth={row.depth}
+        place={row}
         cache={cache.get(row.item.exchange.index)}
         selected={selected === row.item.exchange.index}
         onSelect={onSelect}
@@ -222,7 +224,16 @@ const Rows = memo(function Rows({ visible, grouping, collapsed, onToggle, cache,
   )
 })
 
-export function ExchangeList({ grouping, items, range, onRange, cache, selected, onSelect }: ExchangeListProps) {
+export function ExchangeList({
+  grouping,
+  items,
+  range,
+  onRange,
+  cache,
+  selected,
+  revealKey,
+  onSelect,
+}: ExchangeListProps) {
   // The window changes on every frame of a timeline drag; the list follows when it can.
   const deferredRange = useDeferredValue(range)
   const visible = useMemo(() => filterByRange(items, deferredRange), [items, deferredRange])
@@ -237,20 +248,17 @@ export function ExchangeList({ grouping, items, range, onRange, cache, selected,
       return next
     })
   }, [])
-  // A new selection (picked on the timeline, say) unfolds the rows above it; folding them again afterwards is allowed.
-  const [revealed, setRevealed] = useState(selected)
-  if (revealed !== selected) {
-    setRevealed(selected)
-    if (selected !== null) {
-      const above = ancestorKeys(grouping, selected)
-      if (above.some((key) => collapsed.has(key)))
-        setCollapsed(new Set([...collapsed].filter((k) => !above.includes(k))))
-    }
+  // A selection (picked on the timeline, say) unfolds the rows above it; folding them again afterwards is allowed.
+  const revealing = `${selected}:${revealKey}`
+  const [revealed, setRevealed] = useState(revealing)
+  if (revealed !== revealing) {
+    setRevealed(revealing)
+    if (selected !== null) setCollapsed(reveal(grouping, selected, collapsed))
   }
   // Keep a row picked on the timeline in sight.
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [selected, view])
+  }, [selected, view, revealKey])
 
   return (
     <div className="flex h-full min-h-0 flex-col">

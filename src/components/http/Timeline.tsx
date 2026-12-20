@@ -791,7 +791,7 @@ export function Timeline({ grouping, model, cache, range, onRange, selected, onS
               <div
                 className="flex shrink-0 items-start gap-1 overflow-hidden border-r border-border px-1.5 pt-0.5 font-mono text-[10px]"
                 style={{ width: GUTTER }}
-                title={track.label}
+                title={track.title}
               >
                 <span
                   className={track.id === 'other' ? 'text-muted-foreground' : 'text-violet-600 dark:text-violet-400'}

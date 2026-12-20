@@ -5,7 +5,7 @@ import { groupExchanges, type Branch, type Grouping } from './group'
 import { readTrace } from './reader'
 import { redactTrace } from './redact'
 import { isScrubbed } from './session'
-import { ancestorKeys, buildTreeRows, describeBranch } from './tree'
+import { ancestorKeys, buildTreeRows, describeBranch, reveal } from './tree'
 
 const T0 = Date.parse('2026-12-20T01:00:00.000Z')
 
@@ -63,7 +63,22 @@ function branch(g: Grouping, id: string): Branch {
 
 describe('session ids', () => {
   it('knows a scrubbed value from a real one', () => {
-    for (const v of ['[removed]', '[REDACTED]', '<redacted>', '***', '', ' ', 'redacted']) {
+    for (const v of [
+      '[removed]',
+      '[REDACTED]',
+      '<redacted>',
+      '***',
+      '***REDACTED***',
+      '',
+      ' ',
+      '-',
+      'redacted',
+      'null',
+      'undefined',
+      'N/A',
+      'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+      '00000000-0000-0000-0000-000000000000',
+    ]) {
       expect(isScrubbed(v), v).toBe(true)
     }
     for (const v of ['cb92bbe8-37c1-72da-7d98-e5dc9ba60673', 'session-1', 'sess-abc']) {
@@ -107,25 +122,26 @@ describe('session ids', () => {
     expect(ids(1)).toEqual(['g2'])
   })
 
-  it('keeps a scrubbed session header a placeholder when redacting', () => {
+  it('keeps a scrubbed session id a placeholder when redacting, in a header or in the body', () => {
     const header =
       '{"type":"header","format":"forge-http-trace","version":1,"started_at":"t","forge_version":"1","host":"local"}'
     const line = (id: string, session: string, text: string) => {
-      const {
-        index: _index,
-        line: _line,
-        sizes: _sizes,
-        ...rest
-      } = call(Number(id), [text], { headers: REMOVED, userId: userId(session) })
-      return JSON.stringify({ ...rest, id })
+      const exchange = call(Number(id), [text], { headers: REMOVED, userId: userId(session) })
+      return JSON.stringify({ ...exchange, id, index: undefined, line: undefined, sizes: undefined })
     }
-    const original = readTrace(
-      [header, line('1', 'aaaa-1111', 'x'), line('2', 'bbbb-2222', 'y')].join('\n') + '\n',
-      't',
-    )
-    const redacted = readTrace(redactTrace(original), 't')
-    expect(redacted.exchanges[0].request.headers).toContainEqual(['x-claude-code-session-id', '[removed]'])
-    expect(groupExchanges(redacted.exchanges).groups).toHaveLength(2)
+    const groupsAfterExport = (sessions: [string, string]) => {
+      const text =
+        [header, line('1', sessions[0], 'short'), line('2', sessions[1], 'a longer question')].join('\n') + '\n'
+      const redacted = readTrace(redactTrace(readTrace(text, 't')), 't')
+      expect(redacted.exchanges[0].request.headers).toContainEqual(['x-claude-code-session-id', '[removed]'])
+      return groupExchanges(redacted.exchanges).groups.map((g) => g.label)
+    }
+    // A pseudonym for `[removed]` would be one session for both calls; the messages tell them apart instead.
+    expect(groupsAfterExport(['aaaa-1111', 'bbbb-2222'])).toEqual([
+      'x-claude-code-session-id:session-1',
+      'x-claude-code-session-id:session-2',
+    ])
+    expect(groupsAfterExport(['[removed]', '[removed]'])).toHaveLength(2)
   })
 })
 
@@ -200,6 +216,72 @@ describe('branches', () => {
     expect(g.groupOf.get(2)).toBe('g1')
   })
 
+  it('chains a second compaction to the first', () => {
+    const g = groupExchanges([
+      call(0, ['q1', 'a1', 'q2', 'a2', 'q3', 'a3', 'q4'], session),
+      call(1, ['q1', 's1', 'q3', 'a3', 'q4', 'a4', 'q5'], session),
+      call(2, ['q1', 's1', 'q3', 'a3', 'q4', 'a4', 'q5', 'a5', 'q6'], session),
+      // Shares sys and q1 with both branches: it compacted the latest one.
+      call(3, ['q1', 's2', 'q5', 'a5', 'q6', 'a6', 'q7'], session),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0', 'g1.2 compaction g1.1: 1,2', 'g1.3 compaction g1.2: 3'])
+    expect(branch(g, 'g1.3').fork).toEqual({ after: 2, kept: 2, dropped: 5, reused: 3, added: 3 })
+    // One column, however often the session compacts.
+    expect(buildTreeRows(g, g.ordered).map((r) => r.depth)).toEqual([0, 1, 1, 1, 1, 1, 1])
+  })
+
+  it('forks from the branch that shares the most, and makes two edits of one message siblings', () => {
+    const g = groupExchanges([
+      call(0, ['q1'], session),
+      call(1, ['q1', 'a1', 'q2'], session),
+      call(2, ['q1', 'a1', 'q2', 'a2', 'q3'], session),
+      // q1 sent again on its own: a branch with a short latest request.
+      call(3, ['q1', 'again'], session),
+      // Shares five messages with the first path and two with the short branch.
+      call(4, ['q1', 'a1', 'q2', 'a2', 'q3 edited'], session),
+      // A second edit of q3: it parts from the first path too, not from the first edit.
+      call(5, ['q1', 'a1', 'q2', 'a2', 'q3 edited again'], session),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0,1,2', 'g1.2 edit g1.1: 3', 'g1.3 edit g1.1: 4', 'g1.4 edit g1.1: 5'])
+    expect(branch(g, 'g1.4').fork).toEqual({ after: 1, kept: 5, dropped: 1, reused: 0, added: 1 })
+  })
+
+  it('does not take an edit that repeats one later message for a compaction', () => {
+    const g = groupExchanges([
+      call(0, ['plan it'], session),
+      call(1, ['plan it', 'plan', 'fix it'], session),
+      call(2, ['plan it', 'plan', 'fix it', 'fixed', 'yes'], session),
+      // "yes" was sent before, by chance.
+      call(3, ['plan it', 'plan', 'yes'], session),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0,1,2', 'g1.2 edit g1.1: 3'])
+    expect(branch(g, 'g1.2').fork).toEqual({ after: 0, kept: 3, dropped: 3, reused: 0, added: 1 })
+  })
+
+  it('keeps a session thread whose start was rewritten, as a compaction', () => {
+    const g = groupExchanges([
+      call(0, ['q1', 'a1', 'q2', 'a2', 'q3'], session),
+      // The system prompt changed, the history did not.
+      call(1, ['q1', 'a1', 'q2', 'a2', 'q3', 'a3', 'q4'], { ...session, system: 'sys v2' }),
+      // The first messages summarised too: only the tail is sent again.
+      call(2, ['summary', 'ack', 'q3', 'a3', 'q4', 'a4', 'q5'], { ...session, system: 'sys v2' }),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0', 'g1.2 compaction g1.1: 1', 'g1.3 compaction g1.2: 2'])
+    expect(branch(g, 'g1.2').fork).toEqual({ after: 0, kept: 0, dropped: 1, reused: 5, added: 3 })
+    expect(branch(g, 'g1.3').fork).toEqual({ after: 1, kept: 1, dropped: 4, reused: 3, added: 4 })
+  })
+
+  it('keeps two runs of one prompt apart without a session', () => {
+    const g = groupExchanges([
+      call(0, ['Summarise the repo']),
+      call(1, ['Summarise the repo', 'It is a debugger.', 'Shorter']),
+      // The same prompt again: no reply is shared, so it is another conversation.
+      call(2, ['Summarise the repo']),
+      call(3, ['Summarise the repo', 'A trace viewer.', 'Thanks']),
+    ])
+    expect(shape(g)).toEqual(['g1.1 root -: 0,1', 'g2.1 root -: 2,3'])
+  })
+
   it('never throws on calls without messages', () => {
     const empty = call(0, [], session)
     empty.request.body = { model: 'claude', messages: [], metadata: { user_id: session.userId } }
@@ -215,8 +297,8 @@ describe('tree rows', () => {
     call(1, ['q1', 'a1', 'q2'], session),
     call(2, ['q1', 'a1', 'q2 edited'], session),
     call(3, ['q1', 'a1', 'q2', 'a2', 'q3'], session),
-    // Compaction of the first path, after its last call.
-    call(4, ['q1', 'summary', 'q3', 'a3', 'q4'], session),
+    // Compaction of the first path, after its last call: a1 summarised, the rest still sent.
+    call(4, ['q1', 'summary', 'q2', 'a2', 'q3', 'a3', 'q4'], session),
     call(5, ['solo']),
     { ...call(6, []), method: 'GET', url: 'https://example.com/health' },
   ]
@@ -270,6 +352,23 @@ describe('tree rows', () => {
     const rows = buildTreeRows(g, [g.byIndex.get(2)!])
     expect(render(rows)).toEqual(['g1', '  g1.2', '    #2'])
     expect(rows[0]).toMatchObject({ type: 'group', calls: 1 })
+  })
+
+  it('puts the calls of an in-line compaction one level below its row', () => {
+    const rows = buildTreeRows(g, g.ordered)
+    const at = rows.findIndex((r) => r.key === 'g1.3')
+    expect(rows.slice(at, at + 2).map((r) => [r.key, r.depth, r.level])).toEqual([
+      ['g1.3', 1, 2],
+      ['x4', 1, 3],
+    ])
+  })
+
+  it('unfolds the rows above an exchange and nothing else', () => {
+    const folded = new Set(['g1', 'g1.2', 'g2'])
+    expect([...reveal(g, 2, folded)]).toEqual(['g2'])
+    expect([...reveal(g, 1, folded)]).toEqual(['g1.2', 'g2'])
+    // Nothing above it is folded: the same set, so nothing re-renders.
+    expect(reveal(g, 6, folded)).toBe(folded)
   })
 
   it('lists the rows above an exchange', () => {

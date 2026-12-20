@@ -55,6 +55,13 @@ function App() {
     setShowWarnings(t.warnings.some((w) => w.kind === 'missing-footer'))
   }, [])
 
+  /** Bumped by every pick on the timeline, so the list unfolds the picked row even when it was selected already. */
+  const [revealKey, setRevealKey] = useState(0)
+  const selectOnTimeline = useCallback((index: number) => {
+    setSelected(index)
+    setRevealKey((n) => n + 1)
+  }, [])
+
   const grouping = useMemo(() => (trace ? groupExchanges(trace.exchanges) : null), [trace])
   /** The exchanges that pass the filters: what the timeline and the list show. */
   const matching = useMemo(() => (grouping ? filterExchanges(grouping, filters) : []), [grouping, filters])
@@ -207,7 +214,7 @@ function App() {
                       range={shownRange}
                       onRange={setRange}
                       selected={selected}
-                      onSelect={setSelected}
+                      onSelect={selectOnTimeline}
                     />
                   </ResizablePanel>
                   <ResizableHandle className="transition-colors hover:bg-primary/40 focus-visible:bg-primary/40 data-[resize-handle-state=drag]:bg-primary/60" />
@@ -229,6 +236,7 @@ function App() {
                       onRange={setRange}
                       cache={cache}
                       selected={selected}
+                      revealKey={revealKey}
                       onSelect={setSelected}
                     />
                   </ResizablePanel>

@@ -7,9 +7,9 @@
  *
  * Inside a conversation the calls form a tree of branches. A call that
  * extends the latest request of a branch continues it; one that keeps only
- * the start of that request opens a child branch: an `edit` when nothing
- * after that point is sent again, a `compaction` when later messages still
- * are (the history in between was dropped or summarised).
+ * the start of that request opens a child branch: a `compaction` when it
+ * still sends later messages of that request (the history in between was
+ * dropped or summarised), an `edit` when it does not.
  */
 
 import type { TraceMessage } from '@/types/trace'
@@ -160,6 +160,13 @@ interface Match {
   extends: boolean
 }
 
+/**
+ * A request that still sends this many later messages of the one before it
+ * compacted the history. One is not enough: a short message ("yes",
+ * "continue") repeats by chance.
+ */
+const COMPACTION_REUSE = 2
+
 export function groupExchanges(exchanges: Exchange[]): Grouping {
   const ordered = exchanges
     .map((exchange) => ({ exchange, call: modelCall(exchange) }))
@@ -176,19 +183,48 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
   const sent = new Map<number, number>()
   const ungrouped: AnalysedExchange[] = []
 
-  /** The branch that shares the longest start with `sigs`; one it extends wins, then the earliest. */
+  /** When each branch last got a call, as a position in `ordered`. */
+  const touched = new Map<Branch, number>()
+
+  /**
+   * The branch that shares the longest start with `sigs`. Among equals, one
+   * whose latest request `sigs` extends wins, then the one used last: a
+   * second compaction continues the first, not the branch that one left.
+   */
   const match = (branches: Branch[], sigs: string[]): Match | undefined => {
     let best: Match | undefined
     for (const branch of branches) {
       const tip = tips.get(branch) ?? []
       const shared = sharedPrefix(tip, sigs)
       const candidate = { branch, shared, extends: tip.length > 0 && shared === tip.length }
-      if (
+      const better =
         !best ||
-        (candidate.extends && !best.extends) ||
-        (candidate.extends === best.extends && candidate.shared > best.shared)
-      )
-        best = candidate
+        candidate.shared > best.shared ||
+        (candidate.shared === best.shared &&
+          (candidate.extends !== best.extends
+            ? candidate.extends
+            : (touched.get(branch) ?? 0) > (touched.get(best.branch) ?? 0)))
+      if (better) best = candidate
+    }
+    return best
+  }
+
+  /**
+   * The branch whose latest request `sigs` still sends the most of, when
+   * their starts differ: a changed system prompt, or a compaction that
+   * rewrote the first messages too.
+   */
+  const matchReuse = (branches: Branch[], sigs: string[]): Branch | undefined => {
+    let best: Branch | undefined
+    let most = COMPACTION_REUSE - 1
+    for (const branch of branches) {
+      const tip = tips.get(branch) ?? []
+      const shared = sharedPrefix(tip, sigs)
+      const reused = reusedInOrder(sigs.slice(shared), tip.slice(shared))
+      if (reused > most || (reused === most && best && (touched.get(branch) ?? 0) > (touched.get(best) ?? 0))) {
+        most = reused
+        best = branch
+      }
     }
     return best
   }
@@ -224,20 +260,31 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
     return branch
   }
 
-  /** A branch off `parent` for a request that keeps only its first `kept` messages. */
-  const fork = (group: ConversationGroup, parent: Branch, kept: number, sigs: string[]): Branch => {
+  /** A branch off `from` for a request that keeps only the first `kept` messages of its latest request. */
+  const fork = (group: ConversationGroup, from: Branch, kept: number, sigs: string[]): Branch => {
+    const reuse = (branch: Branch) => reusedInOrder(sigs.slice(kept), (tips.get(branch) ?? []).slice(kept))
+    let parent = from
+    let reused = reuse(parent)
+    // An edit at or before the point where its branch forked parted from an ancestor, not from that branch.
+    while (reused < COMPACTION_REUSE && parent.fork && kept <= parent.fork.kept) {
+      const above = group.branches.find((b) => b.id === parent.parent)
+      if (!above) break
+      parent = above
+      reused = reuse(parent)
+    }
     const tip = tips.get(parent) ?? []
-    const reused = reusedInOrder(sigs.slice(kept), tip.slice(kept))
-    const kind: BranchKind = reused > 0 ? 'compaction' : 'edit'
+    const kind: BranchKind = reused >= COMPACTION_REUSE ? 'compaction' : 'edit'
+    // What an edit happens to repeat was not kept: it counts as dropped and sent anew.
+    if (kind === 'edit') reused = 0
     const last = parent.exchanges[parent.exchanges.length - 1]
     // An edit hangs under the last call that sent no more than what was kept: where the paths part.
     // A compaction rewrites the history the branch ended with, so it hangs under the last call.
-    const from =
+    const under =
       kind === 'compaction'
         ? last
         : (parent.exchanges.findLast((a) => (sent.get(a.exchange.index) ?? 0) <= kept) ?? parent.exchanges[0])
     return newBranch(group, parent, kind, {
-      after: from.exchange.index,
+      after: under.exchange.index,
       kept,
       dropped: tip.length - kept - reused,
       reused,
@@ -245,15 +292,16 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
     })
   }
 
-  for (const item of ordered) {
+  ordered.forEach((item, position) => {
     const call = item.call
     if (!call) {
       ungrouped.push(item)
-      continue
+      return
     }
     const sigs = call.messages.map(signature)
-    /** Shared messages beyond the system prompt: what makes two requests one conversation. */
-    const sharesHistory = (shared: number) => call.messages.slice(0, shared).some((m) => m.role !== 'system')
+    /** Whether the first `shared` messages hold one with this role, or any that is not the system prompt. */
+    const shares = (shared: number, role?: TraceMessage['role']) =>
+      call.messages.slice(0, shared).some((m) => (role ? m.role === role : m.role !== 'system'))
     let group: ConversationGroup | undefined
     let branch: Branch | undefined
     if (call.sessionKey) {
@@ -265,13 +313,19 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
       }
       const found = match(group.branches, sigs)
       if (found?.extends) branch = found.branch
-      else if (found && sharesHistory(found.shared)) branch = fork(group, found.branch, found.shared, sigs)
+      else if (found && shares(found.shared)) branch = fork(group, found.branch, found.shared, sigs)
+      else {
+        // One session, another start: still the same thread when it sends the later messages again.
+        const kept = matchReuse(group.branches, sigs)
+        if (kept) branch = fork(group, kept, sharedPrefix(tips.get(kept) ?? [], sigs), sigs)
+      }
     } else {
       const found = match(
         groups.flatMap((g) => (g.basis === 'prefix' ? g.branches : [])),
         sigs,
       )
-      if (found && (found.extends || sharesHistory(found.shared))) {
+      // Without a session, two runs of one prompt share the prompt; only a shared reply makes one an edit of the other.
+      if (found && (found.extends || shares(found.shared, 'assistant'))) {
         group = groupById.get(found.branch.group)!
         branch = found.extends ? found.branch : fork(group, found.branch, found.shared, sigs)
       } else {
@@ -280,12 +334,13 @@ export function groupExchanges(exchanges: Exchange[]): Grouping {
     }
     branch ??= newBranch(group, null, 'root', null)
     tips.set(branch, sigs)
+    touched.set(branch, position)
     sent.set(item.exchange.index, sigs.length)
     branch.exchanges.push(item)
     group.exchanges.push(item)
     groupOf.set(item.exchange.index, group.id)
     branchOf.set(item.exchange.index, branch)
-  }
+  })
 
   for (const group of groups) {
     const first = group.exchanges[0].call!
