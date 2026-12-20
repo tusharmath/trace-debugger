@@ -7,7 +7,7 @@
 import type { JsonObject } from '@/types/trace'
 import type { Exchange } from '../format'
 import { header, isJsonObject, parseUrl } from '../exchange'
-import { userIdSession } from '../session'
+import { isScrubbed, userIdSession } from '../session'
 import { sseEvents } from '../sse'
 import { anthropicReply, anthropicRequest } from './anthropic'
 import { geminiReply, geminiRequest } from './gemini'
@@ -68,21 +68,26 @@ export function detectVendor(exchange: Exchange): Vendor | null {
   return isJsonObject(body) ? byShape(body) : null
 }
 
-/** A session id the request carries, for grouping into conversations. */
+/**
+ * A session id the request carries, for grouping into conversations. A
+ * scrubbed value (the recorder writes `[removed]` for some headers) is
+ * skipped: it is the same on every call, so the next source decides.
+ */
 function sessionKey(exchange: Exchange): string | undefined {
   const headers = exchange.request.headers
   for (const name of ['x-claude-code-session-id', 'x-opencode-session', 'session_id', 'session-id']) {
     const value = header(headers, name)
-    if (value) return `${name}:${value}`
+    if (value && !isScrubbed(value)) return `${name}:${value}`
   }
   const body = exchange.request.body
   if (isJsonObject(body)) {
-    if (typeof body.prompt_cache_key === 'string') return `prompt_cache_key:${body.prompt_cache_key}`
+    if (typeof body.prompt_cache_key === 'string' && !isScrubbed(body.prompt_cache_key))
+      return `prompt_cache_key:${body.prompt_cache_key}`
     const meta = body.metadata
     if (isJsonObject(meta) && typeof meta.user_id === 'string') {
       // Claude Code carries its session in metadata.user_id.
       const session = userIdSession(meta.user_id)
-      if (session) return `x-claude-code-session-id:${session}`
+      if (session && !isScrubbed(session)) return `x-claude-code-session-id:${session}`
     }
   }
   return undefined

@@ -25,6 +25,8 @@ export interface TimelineTrack {
   /** A conversation group id, or `other` for calls outside conversations. */
   id: string
   label: string
+  /** What the label stands for, in full: the session id of a conversation grouped by one. */
+  title: string
   lanes: number
 }
 
@@ -55,7 +57,12 @@ export function overlaps(span: TimeRange, range: TimeRange): boolean {
  * tracks that hold a bar are kept, and the domain fits the bars.
  */
 export function buildTimeline(grouping: Grouping, items: AnalysedExchange[] = grouping.ordered): TimelineModel {
-  const tracks: TimelineTrack[] = grouping.groups.map((g) => ({ id: g.id, label: g.label, lanes: 0 }))
+  const tracks: TimelineTrack[] = grouping.groups.map((g) => ({
+    id: g.id,
+    label: g.preview || g.label,
+    title: g.label,
+    lanes: 0,
+  }))
   const trackOf = new Map(tracks.map((t, i) => [t.id, i]))
   /** End time of the last bar in each lane, per track. */
   const laneEnds: number[][] = tracks.map(() => [])
@@ -76,7 +83,7 @@ export function buildTimeline(grouping: Grouping, items: AnalysedExchange[] = gr
       track = trackOf.get('other')
       if (track === undefined) {
         track = tracks.length
-        tracks.push({ id: 'other', label: 'Other requests', lanes: 0 })
+        tracks.push({ id: 'other', label: 'Other requests', title: 'Other requests', lanes: 0 })
         trackOf.set('other', track)
         laneEnds.push([])
       }

@@ -55,6 +55,13 @@ function App() {
     setShowWarnings(t.warnings.some((w) => w.kind === 'missing-footer'))
   }, [])
 
+  /** Bumped by every pick on the timeline, so the list unfolds the picked row even when it was selected already. */
+  const [revealKey, setRevealKey] = useState(0)
+  const selectOnTimeline = useCallback((index: number) => {
+    setSelected(index)
+    setRevealKey((n) => n + 1)
+  }, [])
+
   const grouping = useMemo(() => (trace ? groupExchanges(trace.exchanges) : null), [trace])
   /** The exchanges that pass the filters: what the timeline and the list show. */
   const matching = useMemo(() => (grouping ? filterExchanges(grouping, filters) : []), [grouping, filters])
@@ -73,6 +80,8 @@ function App() {
   }, [range, timeline])
   const cache = useMemo(() => (grouping ? analyseCache(grouping) : new Map<number, CacheResult>()), [grouping])
   const current = grouping && selected !== null ? (grouping.byIndex.get(selected) ?? null) : null
+  const groupsById = useMemo(() => new Map(grouping?.groups.map((g) => [g.id, g])), [grouping])
+  const currentBranch = current ? grouping?.branchOf.get(current.exchange.index) : undefined
   const missingFooter = trace?.warnings.some((w) => w.kind === 'missing-footer') ?? false
 
   return (
@@ -205,7 +214,7 @@ function App() {
                       range={shownRange}
                       onRange={setRange}
                       selected={selected}
-                      onSelect={setSelected}
+                      onSelect={selectOnTimeline}
                     />
                   </ResizablePanel>
                   <ResizableHandle className="transition-colors hover:bg-primary/40 focus-visible:bg-primary/40 data-[resize-handle-state=drag]:bg-primary/60" />
@@ -220,12 +229,14 @@ function App() {
                 >
                   <ResizablePanel id="exchanges" defaultSize="45%" minSize="25%" maxSize="75%" className="min-w-0">
                     <ExchangeList
+                      key={loadId}
                       grouping={grouping}
                       items={matching}
                       range={shownRange}
                       onRange={setRange}
                       cache={cache}
                       selected={selected}
+                      revealKey={revealKey}
                       onSelect={setSelected}
                     />
                   </ResizablePanel>
@@ -240,6 +251,8 @@ function App() {
                         exchange={current.exchange}
                         call={current.call}
                         cache={cache.get(current.exchange.index)}
+                        group={currentBranch ? groupsById.get(currentBranch.group) : undefined}
+                        branch={currentBranch}
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">

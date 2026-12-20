@@ -10,7 +10,9 @@ import { buildBranchLocalOrdinals } from '@/lib/displayId'
 import { describeVerdict, type CacheResult } from '@/http/cache'
 import { formatBytes, formatMs, header, ttfb } from '@/http/exchange'
 import type { Exchange, HeaderPair, RequestPart, ResponsePart } from '@/http/format'
+import type { Branch, ConversationGroup } from '@/http/group'
 import { sseEvents, type SseEvent } from '@/http/sse'
+import { describeBranch } from '@/http/tree'
 import { VENDOR_LABELS, type ModelCall } from '@/http/vendors'
 import type { JsonValue, TraceMessage } from '@/types/trace'
 import { OutcomeBadge, StatusBadge } from './badges'
@@ -236,10 +238,15 @@ export const ExchangeDetail = memo(function ExchangeDetail({
   exchange,
   call,
   cache,
+  group,
+  branch,
 }: {
   exchange: Exchange
   call: ModelCall | null
   cache?: CacheResult
+  /** The conversation the call belongs to, and its branch in it. */
+  group?: ConversationGroup
+  branch?: Branch
 }) {
   const usage = call?.usage
   const ordinals = useMemo(() => (call ? callOrdinals(call) : undefined), [call])
@@ -352,6 +359,10 @@ export const ExchangeDetail = memo(function ExchangeDetail({
                   }
                 />
                 <Row name="messages" value={call.messages.length} />
+                <Row name="conversation" value={group ? [group.id, group.preview].filter(Boolean).join(' · ') : '—'} />
+                {group && group.branches.length > 1 && branch && (
+                  <Row name="branch" value={`${branch.id} · ${describeBranch(branch)}`} />
+                )}
                 <Row name="session" value={call.sessionKey ?? '—'} />
               </>
             )}

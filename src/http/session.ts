@@ -28,3 +28,20 @@ export function userIdSession(userId: string): string | undefined {
 export function userIdFor(session: string): string {
   return JSON.stringify({ session_id: session })
 }
+
+/** Words that stand for "no value here". */
+const PLACEHOLDER_WORDS = /^\W*(redacted|removed|masked|hidden|scrubbed|null|undefined|none|n\/a)\W*$/i
+
+/**
+ * True for a value a recorder or a proxy wrote in place of the real one:
+ * a bracketed note (`[removed]`, `<redacted>`), a mask (`***`,
+ * `xxxx-xxxx`, an all-zero uuid) or a word for nothing (`null`, `none`).
+ * Every call carries the same placeholder, so it identifies no session.
+ */
+export function isScrubbed(value: string): boolean {
+  const v = value.trim()
+  return (
+    // A mask; zeros only as a long run, since `0` is a fair id.
+    /^[x*#._-]*$/i.test(v) || /^[0-]{8,}$/.test(v) || /^(\[[^\]]*\]|<[^>]*>)$/.test(v) || PLACEHOLDER_WORDS.test(v)
+  )
+}

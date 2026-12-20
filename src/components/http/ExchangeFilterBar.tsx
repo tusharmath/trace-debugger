@@ -69,8 +69,8 @@ export function ExchangeFilterBar({ grouping, filters, onFilters, matching }: Ex
       >
         <option value="">all conversations</option>
         {grouping.groups.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.id} · {g.exchanges.length} call{g.exchanges.length > 1 ? 's' : ''} · {g.label}
+          <option key={g.id} value={g.id} title={g.label}>
+            {g.id} · {g.exchanges.length} call{g.exchanges.length > 1 ? 's' : ''} · {g.preview || g.label}
           </option>
         ))}
         <option value="ungrouped">ungrouped ({grouping.ungrouped.length})</option>
